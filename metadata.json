@@ -1,0 +1,6 @@
+{
+  "name": "Mobilis — Autonomous Mobile Control AI",
+  "description": "Fast autonomous mobile automation agent powered by Gemini function calling, Accessibility UI tree grounding, real ADB bridge, and exportable Android Accessibility Service Kotlin source.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
