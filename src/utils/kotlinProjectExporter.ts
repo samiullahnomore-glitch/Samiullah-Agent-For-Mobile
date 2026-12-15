@@ -65,11 +65,35 @@ android {
         applicationId = "com.mobilis.agent"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
 
         val apiKey = System.getenv("GEMINI_API_KEY") ?: localProps.getProperty("GEMINI_API_KEY", "")
         buildConfigField("String", "GEMINI_API_KEY", "\\"$apiKey\\"")
+    }
+
+    val ksPath = System.getenv("KEYSTORE_PATH")
+    val ksFile = if (!ksPath.isNullOrBlank()) file(ksPath) else null
+
+    signingConfigs {
+        if (ksFile != null && ksFile.exists()) {
+            create("release") {
+                storeFile = ksFile
+                storePassword = System.getenv("KEYSTORE_PASSWORD") ?: "mobilis2026"
+                keyAlias = System.getenv("KEY_ALIAS") ?: "mobilis"
+                keyPassword = System.getenv("KEY_PASSWORD") ?: "mobilis2026"
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            isDebuggable = false
+            if (ksFile != null && ksFile.exists()) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
     }
 
     buildFeatures {
@@ -83,12 +107,6 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
-}
-
-dependencies {
-    implementation("androidx.core:core-ktx:1.15.0")
-    implementation("androidx.appcompat:appcompat:1.7.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 }`,
   },
   {
@@ -101,6 +119,60 @@ dependencies {
 </resources>`,
   },
   {
+    path: 'app/src/main/res/drawable/ic_launcher_background.xml',
+    language: 'xml',
+    content: `<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#0F172A"
+        android:pathData="M0,0h108v108h-108z" />
+    <path
+        android:fillColor="#1E293B"
+        android:pathData="M54,54m-44,0a44,44 0,1 1,88 0a44,44 0,1 1,-88 0" />
+</vector>`,
+  },
+  {
+    path: 'app/src/main/res/drawable/ic_launcher_foreground.xml',
+    language: 'xml',
+    content: `<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="4.5"
+        android:pathData="M38,24 L70,24 Q76,24 76,30 L76,78 Q76,84 70,84 L38,84 Q32,84 32,78 L32,30 Q32,24 38,24 Z" />
+    <path
+        android:fillColor="#3B82F6"
+        android:pathData="M57,36 L44,56 L53,56 L51,72 L64,52 L55,52 Z" />
+</vector>`,
+  },
+  {
+    path: 'app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml',
+    language: 'xml',
+    content: `<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/ic_launcher_background" />
+    <foreground android:drawable="@drawable/ic_launcher_foreground" />
+</adaptive-icon>`,
+  },
+  {
+    path: 'app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml',
+    language: 'xml',
+    content: `<?xml version="1.0" encoding="utf-8"?>
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/ic_launcher_background" />
+    <foreground android:drawable="@drawable/ic_launcher_foreground" />
+</adaptive-icon>`,
+  },
+  {
     path: 'app/src/main/AndroidManifest.xml',
     language: 'xml',
     content: `<?xml version="1.0" encoding="utf-8"?>
@@ -109,11 +181,20 @@ dependencies {
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
-    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <uses-permission android:name="android.permission.CALL_PHONE" />
+
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <package android:name="com.whatsapp" />
+    </queries>
 
     <application
         android:allowBackup="true"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.AppCompat.Light.DarkActionBar">
@@ -130,6 +211,7 @@ dependencies {
         <service
             android:name=".MobilisAccessibilityService"
             android:exported="true"
+            android:label="@string/app_name"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
@@ -278,49 +360,74 @@ class GeminiPlannerClient {
     fun planNextStep(userCommand: String, uiNodes: List<String>, installedApps: List<String>): PlannedAndroidStep {
         val apiKey = BuildConfig.GEMINI_API_KEY
         if (apiKey.isBlank()) {
-            return PlannedAndroidStep("error", "", "GEMINI_API_KEY not configured in local.properties")
+            return PlannedAndroidStep("error", "", "GEMINI_API_KEY not configured in GitHub Secrets / local.properties")
         }
 
-        val endpoint = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent?key=$apiKey")
-        val conn = (endpoint.openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            setRequestProperty("Content-Type", "application/json")
-            doOutput = true
+        return try {
+            val endpoint = URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-4-hydrogen:generateContent?key=$apiKey")
+            val conn = (endpoint.openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 15000
+                readTimeout = 25000
+                setRequestProperty("Content-Type", "application/json")
+                doOutput = true
+            }
+
+            val prompt = """
+                You are Mobilis, an Android phone automation agent supporting English, Roman Urdu, and Hinglish commands.
+                Return ONLY valid JSON with no markdown fences:
+                {"action":"open_app|uninstall|whatsapp_text|whatsapp_voice|system_setting|call|tap|done","target":"package name, contact name, setting name (wifi|bluetooth|sound|display|settings), or phone number","value":"text message or status","x":0,"y":0}
+                Command: $userCommand
+                Installed Apps: \${installedApps.take(50)}
+                UI Nodes: \${uiNodes.take(40)}
+            """.trimIndent()
+
+            val payload = JSONObject().apply {
+                put("contents", JSONArray().put(
+                    JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))
+                ))
+                put("generationConfig", JSONObject().put("responseMimeType", "application/json"))
+            }
+
+            OutputStreamWriter(conn.outputStream).use { it.write(payload.toString()) }
+
+            val statusCode = conn.responseCode
+            val stream = if (statusCode >= 400) conn.errorStream else conn.inputStream
+            val raw = stream?.bufferedReader()?.use { it.readText() } ?: ""
+
+            if (statusCode >= 400) {
+                val errMsg = try {
+                    JSONObject(raw).optJSONObject("error")?.optString("message") ?: raw
+                } catch (_: Exception) {
+                    raw
+                }
+                return PlannedAndroidStep("error", "", "Gemini HTTP $statusCode: $errMsg")
+            }
+
+            val text = JSONObject(raw)
+                .getJSONArray("candidates")
+                .getJSONObject(0)
+                .getJSONObject("content")
+                .getJSONArray("parts")
+                .getJSONObject(0)
+                .getString("text")
+                .trim()
+                .removePrefix("\`\`\`json")
+                .removePrefix("\`\`\`")
+                .removeSuffix("\`\`\`")
+                .trim()
+
+            val step = JSONObject(text)
+            PlannedAndroidStep(
+                action = step.optString("action", "done"),
+                target = step.optString("target", ""),
+                value = step.optString("value", ""),
+                x = step.optDouble("x", 0.0).toFloat(),
+                y = step.optDouble("y", 0.0).toFloat()
+            )
+        } catch (e: Exception) {
+            PlannedAndroidStep("error", "", e.message ?: "Request failed")
         }
-
-        val prompt = """
-            You control an Android phone via AccessibilityService.
-            Return ONLY JSON: {"action":"open_app|uninstall|whatsapp_text|whatsapp_voice|tap|done","target":"package or contact or viewId","value":"text message","x":0,"y":0}
-            Command: $userCommand
-            Installed Apps: \${installedApps.take(40)}
-            UI Nodes: \${uiNodes.take(40)}
-        """.trimIndent()
-
-        val payload = JSONObject().apply {
-            put("contents", JSONArray().put(
-                JSONObject().put("parts", JSONArray().put(JSONObject().put("text", prompt)))
-            ))
-            put("generationConfig", JSONObject().put("responseMimeType", "application/json"))
-        }
-
-        OutputStreamWriter(conn.outputStream).use { it.write(payload.toString()) }
-        val raw = conn.inputStream.bufferedReader().readText()
-        val text = JSONObject(raw)
-            .getJSONArray("candidates")
-            .getJSONObject(0)
-            .getJSONObject("content")
-            .getJSONArray("parts")
-            .getJSONObject(0)
-            .getString("text")
-
-        val step = JSONObject(text)
-        return PlannedAndroidStep(
-            action = step.optString("action", "done"),
-            target = step.optString("target", ""),
-            value = step.optString("value", ""),
-            x = step.optDouble("x", 0.0).toFloat(),
-            y = step.optDouble("y", 0.0).toFloat()
-        )
     }
 }`,
   },
@@ -329,51 +436,160 @@ class GeminiPlannerClient {
     language: 'kotlin',
     content: `package com.mobilis.agent
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
+import androidx.core.content.ContextCompat
 
 class MobilisActionExecutor(private val context: Context) {
 
     private val mainHandler = Handler(Looper.getMainLooper())
 
     fun listInstalledPackages(): List<String> {
-        return context.packageManager.getInstalledApplications(0).map { it.packageName }
+        val pm = context.packageManager
+        val mainIntent = Intent(Intent.ACTION_MAIN).apply {
+            addCategory(Intent.CATEGORY_LAUNCHER)
+        }
+        val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pm.queryIntentActivities(mainIntent, PackageManager.ResolveInfoFlags.of(0L))
+        } else {
+            @Suppress("DEPRECATION")
+            pm.queryIntentActivities(mainIntent, 0)
+        }
+        return resolved
+            .map { info ->
+                val label = info.loadLabel(pm).toString()
+                val pkg = info.activityInfo.packageName
+                "$label ($pkg)"
+            }
+            .distinct()
+            .sorted()
     }
 
-    fun execute(step: PlannedAndroidStep) {
+    fun execute(step: PlannedAndroidStep): String {
         val svc = MobilisAccessibilityService.instance
-        when (step.action) {
-            "open_app" -> openApp(step.target)
-            "uninstall" -> requestUninstall(step.target)
-            "whatsapp_text" -> sendWhatsAppMessage(step.target, step.value, isVoiceNote = false)
-            "whatsapp_voice" -> sendWhatsAppMessage(step.target, step.value, isVoiceNote = true)
-            "tap" -> svc?.tapAt(step.x, step.y)
+        return when (step.action) {
+            "error" -> "Error: \${step.value}"
+            "open_app" -> {
+                if (openApp(step.target)) "Opened \${step.target}"
+                else "App not found: \${step.target}"
+            }
+            "uninstall" -> {
+                requestUninstall(step.target)
+                "Uninstall dialog opened for \${step.target}"
+            }
+            "whatsapp_text" -> {
+                if (svc == null) {
+                    "Enable Accessibility Service first so Mobilis can tap & send WhatsApp messages."
+                } else {
+                    sendWhatsAppMessage(step.target, step.value, isVoiceNote = false)
+                    "Sending WhatsApp message to \${step.target}"
+                }
+            }
+            "whatsapp_voice" -> {
+                if (svc == null) {
+                    "Enable Accessibility Service first so Mobilis can record WhatsApp voice notes."
+                } else {
+                    sendWhatsAppMessage(step.target, step.value, isVoiceNote = true)
+                    "Recording WhatsApp voice note for \${step.target}"
+                }
+            }
+            "system_setting" -> openSystemSetting(step.target)
+            "call" -> placeCall(step.target)
+            "tap" -> {
+                if (svc == null) "Enable Accessibility Service to tap screen."
+                else {
+                    svc.tapAt(step.x, step.y)
+                    "Tapped (\${step.x.toInt()}, \${step.y.toInt()})"
+                }
+            }
+            "done" -> step.value.ifBlank { "Task completed." }
+            else -> "Executed \${step.action}: \${step.target}"
         }
     }
 
     fun openApp(packageName: String): Boolean {
-        val intent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return false
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(intent)
-        return true
+        return try {
+            val intent = context.packageManager.getLaunchIntentForPackage(packageName) ?: return false
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+            true
+        } catch (_: Exception) {
+            false
+        }
     }
 
     fun requestUninstall(packageName: String) {
-        val intent = Intent(Intent.ACTION_DELETE).apply {
-            data = Uri.parse("package:$packageName")
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            val intent = Intent(Intent.ACTION_DELETE).apply {
+                data = Uri.parse("package:$packageName")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            mainHandler.postDelayed({
+                val svc = MobilisAccessibilityService.instance ?: return@postDelayed
+                if (!svc.clickByText("OK")) {
+                    svc.clickByText("Uninstall")
+                }
+            }, 900)
+        } catch (_: Exception) {
         }
-        context.startActivity(intent)
-        mainHandler.postDelayed({
-            MobilisAccessibilityService.instance?.clickByText("OK")
-        }, 900)
+    }
+
+    fun openSystemSetting(settingName: String): String {
+        val action = when (settingName.lowercase()) {
+            "wifi", "wi-fi" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                Settings.Panel.ACTION_WIFI
+            } else {
+                Settings.ACTION_WIFI_SETTINGS
+            }
+            "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
+            "sound", "volume" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                Settings.Panel.ACTION_VOLUME
+            } else {
+                Settings.ACTION_SOUND_SETTINGS
+            }
+            "display", "brightness" -> Settings.ACTION_DISPLAY_SETTINGS
+            else -> Settings.ACTION_SETTINGS
+        }
+        return try {
+            val intent = Intent(action).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+            context.startActivity(intent)
+            "Opened $settingName settings"
+        } catch (_: Exception) {
+            val fallback = Intent(Settings.ACTION_SETTINGS).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+            context.startActivity(fallback)
+            "Opened device settings"
+        }
+    }
+
+    fun placeCall(phoneNumber: String): String {
+        val cleaned = phoneNumber.replace(Regex("[^+0-9*#]"), "")
+        if (cleaned.isBlank()) return "No phone number specified."
+        val hasCallPerm = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.CALL_PHONE
+        ) == PackageManager.PERMISSION_GRANTED
+        val intentAction = if (hasCallPerm) Intent.ACTION_CALL else Intent.ACTION_DIAL
+        return try {
+            val intent = Intent(intentAction, Uri.parse("tel:$cleaned")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            if (hasCallPerm) "Calling $cleaned" else "Dialer opened for $cleaned"
+        } catch (e: Exception) {
+            "Call failed: \${e.message}"
+        }
     }
 
     fun sendWhatsAppMessage(contactName: String, message: String, isVoiceNote: Boolean) {
-        openApp("com.whatsapp")
+        if (!openApp("com.whatsapp")) return
         mainHandler.postDelayed({
             val svc = MobilisAccessibilityService.instance ?: return@postDelayed
             svc.clickByText(contactName)
@@ -384,8 +600,8 @@ class MobilisActionExecutor(private val context: Context) {
                     svc.setTextByViewId("com.whatsapp:id/entry", message)
                     svc.clickByViewId("com.whatsapp:id/send")
                 }
-            }, 800)
-        }, 1100)
+            }, 900)
+        }, 1200)
     }
 }`,
   },
@@ -394,72 +610,197 @@ class MobilisActionExecutor(private val context: Context) {
     language: 'kotlin',
     content: `package com.mobilis.agent
 
-import android.app.Activity
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.speech.RecognizerIntent
+import android.text.TextUtils
+import android.view.ViewGroup
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-class MainActivity : Activity() {
+class MainActivity : AppCompatActivity() {
 
     private lateinit var executor: MobilisActionExecutor
     private val planner = GeminiPlannerClient()
     private lateinit var inputField: EditText
     private lateinit var statusLabel: TextView
+    private lateinit var accessibilityBadge: TextView
+
+    private val speechLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+            if (!spoken.isNullOrBlank()) {
+                inputField.setText(spoken)
+                runCommand(spoken)
+            }
+        }
+    }
+
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         executor = MobilisActionExecutor(this)
+        supportActionBar?.title = "Mobilis Agent"
+
+        permissionLauncher.launch(
+            arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CALL_PHONE)
+        )
+
+        val rootScroll = ScrollView(this).apply {
+            setBackgroundColor(Color.parseColor("#0F172A"))
+            isFillViewport = true
+        }
 
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(48, 64, 48, 48)
+            setPadding(dp(20), dp(24), dp(20), dp(24))
+        }
+
+        val titleText = TextView(this).apply {
+            text = "Mobilis Real-Device Agent"
+            textSize = 22f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+        }
+
+        val subtitleText = TextView(this).apply {
+            text = "Roman Urdu, Hinglish & English commands for WhatsApp, Calls, Settings, and Apps."
+            textSize = 13f
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(0, dp(4), 0, dp(16))
+        }
+
+        accessibilityBadge = TextView(this).apply {
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+        }
+
+        val helperText = TextView(this).apply {
+            text = "Android 13-15 tip: If Accessibility shows 'Restricted setting', tap 'Open App Info' below -> tap 3 dots (top-right) -> 'Allow restricted settings'."
+            textSize = 12f
+            setTextColor(Color.parseColor("#CBD5E1"))
+            setPadding(0, dp(10), 0, dp(12))
+        }
+
+        inputField = EditText(this).apply {
+            hint = "Command (e.g., WhatsApp Sara Assalam o Alaikum)"
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#64748B"))
+            background = cardDrawable("#1E293B", "#334155")
+            setPadding(dp(14), dp(14), dp(14), dp(14))
+        }
+
+        val runBtn = styledButton("Run Command", "#2563EB", Color.WHITE) {
+            runCommand(inputField.text.toString())
+        }
+
+        val voiceBtn = styledButton("Voice Command (Mic)", "#1E293B", Color.WHITE) {
+            launchVoiceInput()
+        }
+
+        val enableBtn = styledButton("Enable Accessibility Service", "#059669", Color.WHITE) {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
+
+        val appInfoBtn = styledButton("Open App Info (Unlock Restricted Settings)", "#334155", Color.WHITE) {
+            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.parse("package:$packageName")
+            }
+            startActivity(intent)
         }
 
         statusLabel = TextView(this).apply {
-            text = "Mobilis Real-Device Agent"
-            textSize = 18f
-        }
-        inputField = EditText(this).apply {
-            hint = "Command (e.g., WhatsApp Abdullah)"
-        }
-
-        val runBtn = Button(this).apply {
-            text = "Run Command"
-            setOnClickListener { runCommand(inputField.text.toString()) }
+            text = "Ready. Type or speak a command."
+            textSize = 13f
+            setTextColor(Color.parseColor("#E2E8F0"))
+            background = cardDrawable("#1E293B", "#334155")
+            setPadding(dp(14), dp(14), dp(14), dp(14))
         }
 
-        val voiceBtn = Button(this).apply {
-            text = "Voice Command"
-            setOnClickListener {
-                val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                    putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                }
-                startActivityForResult(intent, 1001)
-            }
-        }
-
-        val enableBtn = Button(this).apply {
-            text = "Enable Accessibility Service"
-            setOnClickListener {
-                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-            }
-        }
-
+        layout.addView(titleText)
+        layout.addView(subtitleText)
+        layout.addView(accessibilityBadge)
+        layout.addView(helperText)
+        layout.addView(inputField, spaceParams(bottom = 12))
+        layout.addView(runBtn, spaceParams(bottom = 10))
+        layout.addView(voiceBtn, spaceParams(bottom = 16))
+        layout.addView(enableBtn, spaceParams(bottom = 10))
+        layout.addView(appInfoBtn, spaceParams(bottom = 16))
         layout.addView(statusLabel)
-        layout.addView(inputField)
-        layout.addView(runBtn)
-        layout.addView(voiceBtn)
-        layout.addView(enableBtn)
-        setContentView(layout)
+
+        rootScroll.addView(layout)
+        setContentView(rootScroll)
+        refreshAccessibilityStatus()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshAccessibilityStatus()
+    }
+
+    private fun isAccessibilityEnabled(): Boolean {
+        if (MobilisAccessibilityService.instance != null) return true
+        val expected = ComponentName(this, MobilisAccessibilityService::class.java).flattenToString()
+        val enabledServices = Settings.Secure.getString(
+            contentResolver,
+            Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+        ) ?: return false
+        val splitter = TextUtils.SimpleStringSplitter(':')
+        splitter.setString(enabledServices)
+        while (splitter.hasNext()) {
+            if (splitter.next().equals(expected, ignoreCase = true)) return true
+        }
+        return false
+    }
+
+    private fun refreshAccessibilityStatus() {
+        val active = isAccessibilityEnabled()
+        if (active) {
+            accessibilityBadge.text = "Accessibility Service: ACTIVE (Ready to automate)"
+            accessibilityBadge.setTextColor(Color.parseColor("#6EE7B7"))
+            accessibilityBadge.background = cardDrawable("#064E3B", "#059669")
+        } else {
+            accessibilityBadge.text = "Accessibility Service: NOT ENABLED (Tap below to turn ON)"
+            accessibilityBadge.setTextColor(Color.parseColor("#FDE68A"))
+            accessibilityBadge.background = cardDrawable("#451A03", "#D97706")
+        }
+    }
+
+    private fun launchVoiceInput() {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your command for Mobilis")
+        }
+        try {
+            speechLauncher.launch(intent)
+        } catch (_: ActivityNotFoundException) {
+            statusLabel.text = "Speech recognizer unavailable on this device. Please type your command."
+        }
     }
 
     private fun runCommand(command: String) {
@@ -470,28 +811,48 @@ class MainActivity : Activity() {
             val pkgs = executor.listInstalledPackages()
             val step = planner.planNextStep(command, nodes, pkgs)
             withContext(Dispatchers.Main) {
-                executor.execute(step)
-                statusLabel.text = "Executed: \${step.action} -> \${step.target}"
+                val resultMsg = executor.execute(step)
+                statusLabel.text = "Result (\${step.action}): $resultMsg"
             }
         }
     }
 
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == 1001 && resultCode == RESULT_OK) {
-            val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
-            if (!spoken.isNullOrBlank()) {
-                inputField.setText(spoken)
-                runCommand(spoken)
-            }
+    private fun styledButton(label: String, bgHex: String, textColor: Int, onClick: () -> Unit): Button {
+        return Button(this).apply {
+            text = label
+            isAllCaps = false
+            textSize = 14f
+            setTextColor(textColor)
+            background = cardDrawable(bgHex, bgHex)
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            setOnClickListener { onClick() }
         }
     }
+
+    private fun cardDrawable(fillHex: String, strokeHex: String): GradientDrawable {
+        return GradientDrawable().apply {
+            cornerRadius = dp(10).toFloat()
+            setColor(Color.parseColor(fillHex))
+            setStroke(dp(1), Color.parseColor(strokeHex))
+        }
+    }
+
+    private fun spaceParams(bottom: Int): LinearLayout.LayoutParams {
+        return LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply {
+            bottomMargin = dp(bottom)
+        }
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 }`,
   },
   {
     path: '.github/workflows/build-apk.yml',
     language: 'yaml',
-    content: `name: Build Android APK
+    content: `name: Build Mobilis Android APK
 
 on:
   push:
@@ -512,31 +873,46 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
-      - name: Build Debug APK
+      - name: Generate Release Signing Keystore
+        run: |
+          keytool -genkeypair -v \\
+            -keystore app/mobilis-release.jks \\
+            -alias mobilis \\
+            -keyalg RSA \\
+            -keysize 2048 \\
+            -validity 10000 \\
+            -storepass mobilis2026 \\
+            -keypass mobilis2026 \\
+            -dname "CN=Mobilis Agent, OU=Mobile, O=Mobilis, L=Karachi, S=Sindh, C=PK"
+      - name: Build Signed Release APK
         env:
           GEMINI_API_KEY: \${{ secrets.GEMINI_API_KEY }}
-        run: gradle assembleDebug
-      - name: Upload APK Artifact
+          KEYSTORE_PATH: mobilis-release.jks
+          KEYSTORE_PASSWORD: mobilis2026
+          KEY_ALIAS: mobilis
+          KEY_PASSWORD: mobilis2026
+        run: gradle assembleRelease
+      - name: Upload Signed Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: mobilis-agent-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk`,
+          name: mobilis-agent-release-apk
+          path: app/build/outputs/apk/release/app-release.apk`,
   },
   {
     path: 'README.md',
     language: 'markdown',
-    content: `# Mobilis Real Android Agent (APK Build Guide)
+    content: `# Mobilis Real Android Agent (Signed Release APK Guide)
 
 Note: This cloud web environment runs Node.js without the Android SDK, so binary \`.apk\` compilation happens either in Android Studio or automatically via the included GitHub Actions workflow.
 
 ## Option 1: Control Your Real Phone Right Now (No APK Needed)
 Open the **Control Studio** tab in the web app, plug your Android phone into your laptop via USB (with USB Debugging enabled), and click **Connect Real Phone (USB Cable)**. Gemini directly reads your real phone screen and executes real ADB commands.
 
-## Option 2: Build the Installable APK Without Android Studio (GitHub Actions)
-1. Create a new GitHub repository and push these extracted files.
-2. Add your \`GEMINI_API_KEY\` in GitHub Repo Settings → Secrets → Actions.
-3. Open the **Actions** tab → download \`mobilis-agent-debug-apk\` (\`app-debug.apk\`) in ~90 seconds.
-4. Install \`app-debug.apk\` on your phone and turn ON **Settings > Accessibility > Mobilis Agent**.
+## Option 2: Build the Signed Release APK Without Android Studio (GitHub Actions)
+1. Push these files to GitHub and add your \`GEMINI_API_KEY\` in Repo Settings -> Secrets -> Actions.
+2. Open the **Actions** tab -> download \`mobilis-agent-release-apk\` (\`app-release.apk\`) in ~90 seconds.
+3. Install \`app-release.apk\` on your phone (if Play Protect prompts, tap **More details -> Install anyway**).
+4. On Android 13-15, if Accessibility shows *Restricted setting*, tap **Open App Info** inside Mobilis -> tap \`⋮\` -> **Allow restricted settings**, then turn ON **Mobilis Agent**.
 
 ## Option 3: Build Locally in Android Studio
 1. Open this folder in Android Studio.

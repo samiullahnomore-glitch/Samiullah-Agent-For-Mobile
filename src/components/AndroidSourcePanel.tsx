@@ -3,7 +3,10 @@ import { Check, Copy, Download, FileCode2, Info } from 'lucide-react';
 import { ANDROID_AGENT_FILES, downloadAndroidAgentZip } from '../utils/kotlinProjectExporter';
 
 export const AndroidSourcePanel: React.FC = () => {
-  const [selectedPath, setSelectedPath] = useState(ANDROID_AGENT_FILES[7].path);
+  const [selectedPath, setSelectedPath] = useState(
+    ANDROID_AGENT_FILES.find((f) => f.path.endsWith('MainActivity.kt'))?.path ??
+      ANDROID_AGENT_FILES[0].path
+  );
   const [copied, setCopied] = useState(false);
 
   const activeFile =
@@ -23,8 +26,8 @@ export const AndroidSourcePanel: React.FC = () => {
             Android Gradle Project & APK Builder
           </h2>
           <p className="mt-1 text-sm text-slate-600">
-            Complete Android Studio Gradle project with AccessibilityService, on-device Gemini
-            planner, and a GitHub Actions workflow that compiles a downloadable APK automatically.
+            Complete Android Studio Gradle project with AccessibilityService, custom Mobilis logo,
+            and a GitHub Actions workflow that compiles a signed Release APK automatically.
           </p>
         </div>
         <button
@@ -48,10 +51,10 @@ export const AndroidSourcePanel: React.FC = () => {
           </p>
           <ul className="list-disc pl-4 space-y-0.5">
             <li>
-              <strong>Without Android Studio (GitHub Actions):</strong> Push the extracted zip to
-              a GitHub repo with your GEMINI_API_KEY secret — the included{' '}
+              <strong>Without Android Studio (GitHub Actions):</strong> Push to GitHub with your
+              GEMINI_API_KEY secret — the included{' '}
               <code className="font-mono">.github/workflows/build-apk.yml</code> compiles and
-              uploads <code className="font-mono">app-debug.apk</code> in ~90 seconds.
+              uploads a signed <code className="font-mono">app-release.apk</code> in ~90 seconds.
             </li>
             <li>
               <strong>Instant Real-Phone Control (No APK needed):</strong> Open{' '}
