@@ -39,9 +39,9 @@ const realPhoneDeclarations: FunctionDeclaration[] = [
     parameters: {
       type: Type.OBJECT,
       properties: {
-        x: { type: Type.NUMBER, description: 'X coordinate in device pixels' },
-        y: { type: Type.NUMBER, description: 'Y coordinate in device pixels' },
-        label: { type: Type.STRING, description: 'Human label of the UI element being tapped' },
+        x: { type: Type.NUMBER },
+        y: { type: Type.NUMBER },
+        label: { type: Type.STRING },
       },
       required: ['x', 'y', 'label'],
     },
@@ -49,14 +49,14 @@ const realPhoneDeclarations: FunctionDeclaration[] = [
   {
     name: 'long_press',
     description:
-      'Press and hold an exact pixel coordinate (x, y) for durationMs milliseconds (useful for holding WhatsApp voice note mic button).',
+      'Press and hold an exact pixel coordinate (x, y) for durationMs milliseconds (e.g., holding WhatsApp voice note mic button).',
     parameters: {
       type: Type.OBJECT,
       properties: {
-        x: { type: Type.NUMBER, description: 'X coordinate in pixels' },
-        y: { type: Type.NUMBER, description: 'Y coordinate in pixels' },
-        durationMs: { type: Type.NUMBER, description: 'Hold duration in milliseconds (e.g., 4500)' },
-        label: { type: Type.STRING, description: 'Human label of target element' },
+        x: { type: Type.NUMBER },
+        y: { type: Type.NUMBER },
+        durationMs: { type: Type.NUMBER },
+        label: { type: Type.STRING },
       },
       required: ['x', 'y', 'durationMs', 'label'],
     },
@@ -79,42 +79,36 @@ const realPhoneDeclarations: FunctionDeclaration[] = [
   },
   {
     name: 'type_text',
-    description:
-      'Type text into the currently focused input field on the phone (tap the EditText coordinate first if not focused).',
+    description: 'Type text into the currently focused input field on the phone.',
     parameters: {
       type: Type.OBJECT,
       properties: {
-        text: { type: Type.STRING, description: 'Text to type into the focused field' },
-        submitEnter: {
-          type: Type.BOOLEAN,
-          description: 'True to press Enter/Search key after typing',
-        },
+        text: { type: Type.STRING },
+        submitEnter: { type: Type.BOOLEAN },
       },
       required: ['text'],
     },
   },
   {
     name: 'launch_package',
-    description:
-      'Launch an installed Android app on the phone by package name (e.g. com.whatsapp, com.android.settings, com.zhiliaoapp.musically).',
+    description: 'Launch an installed Android app on the phone by package name.',
     parameters: {
       type: Type.OBJECT,
       properties: {
-        packageName: { type: Type.STRING, description: 'Android package ID' },
-        appName: { type: Type.STRING, description: 'Display name' },
+        packageName: { type: Type.STRING },
+        appName: { type: Type.STRING },
       },
       required: ['packageName', 'appName'],
     },
   },
   {
     name: 'uninstall_package',
-    description:
-      'Immediately uninstall/delete a third-party app from the connected physical Android phone via pm uninstall.',
+    description: 'Immediately uninstall/delete a third-party app from the physical Android phone.',
     parameters: {
       type: Type.OBJECT,
       properties: {
-        packageName: { type: Type.STRING, description: 'Exact Android package ID to uninstall' },
-        appName: { type: Type.STRING, description: 'App display name' },
+        packageName: { type: Type.STRING },
+        appName: { type: Type.STRING },
       },
       required: ['packageName', 'appName'],
     },
@@ -126,20 +120,16 @@ const realPhoneDeclarations: FunctionDeclaration[] = [
     parameters: {
       type: Type.OBJECT,
       properties: {
-        setting: {
-          type: Type.STRING,
-          description: 'One of: wifi, bluetooth, mobiledata, brightness, airplane',
-        },
+        setting: { type: Type.STRING },
         enabled: { type: Type.BOOLEAN },
-        numericValue: { type: Type.NUMBER, description: '0-100 for brightness' },
+        numericValue: { type: Type.NUMBER },
       },
       required: ['setting'],
     },
   },
   {
     name: 'press_keyevent',
-    description:
-      'Press an Android hardware/system keycode (3=HOME, 4=BACK, 187=RECENTS, 24=VOL_UP, 25=VOL_DOWN, 66=ENTER).',
+    description: 'Press an Android hardware/system keycode (3=HOME, 4=BACK, 187=RECENTS).',
     parameters: {
       type: Type.OBJECT,
       properties: {
@@ -151,14 +141,148 @@ const realPhoneDeclarations: FunctionDeclaration[] = [
   },
   {
     name: 'task_completed',
-    description:
-      'Call this ONLY when the user task has been completely fulfilled on the phone screen.',
+    description: 'Call ONLY when the user task is completely fulfilled on the phone screen.',
     parameters: {
       type: Type.OBJECT,
       properties: {
-        summary: { type: Type.STRING, description: 'Concise confirmation of what was completed' },
+        summary: { type: Type.STRING },
       },
       required: ['summary'],
+    },
+  },
+];
+
+const virtualPhoneDeclarations: FunctionDeclaration[] = [
+  {
+    name: 'open_app',
+    description: 'Launch an installed Android application on the virtual phone.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        packageName: { type: Type.STRING },
+        appName: { type: Type.STRING },
+      },
+      required: ['packageName', 'appName'],
+    },
+  },
+  {
+    name: 'send_whatsapp_message',
+    description:
+      'Open WhatsApp on the virtual phone, go to a contact chat, and send either a text message or a voice note.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        contactName: { type: Type.STRING },
+        messageText: { type: Type.STRING },
+        isVoiceNote: { type: Type.BOOLEAN },
+        voiceDurationSec: { type: Type.NUMBER },
+      },
+      required: ['contactName', 'messageText', 'isVoiceNote'],
+    },
+  },
+  {
+    name: 'uninstall_app',
+    description: 'Uninstall/delete a non-system app from the virtual phone immediately.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        packageName: { type: Type.STRING },
+        appName: { type: Type.STRING },
+      },
+      required: ['packageName', 'appName'],
+    },
+  },
+  {
+    name: 'install_app',
+    description: 'Install an app from Google Play Store on the virtual phone.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        packageName: { type: Type.STRING },
+        appName: { type: Type.STRING },
+      },
+      required: ['packageName', 'appName'],
+    },
+  },
+  {
+    name: 'toggle_device_setting',
+    description:
+      'Toggle virtual phone settings: wifi, bluetooth, mobileData, airplaneMode, dnd, flashlight, brightness, volume.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        setting: { type: Type.STRING },
+        enabled: { type: Type.BOOLEAN },
+        numericValue: { type: Type.NUMBER },
+      },
+      required: ['setting'],
+    },
+  },
+  {
+    name: 'make_phone_call',
+    description: 'Place an outgoing voice call on the virtual phone.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        contactName: { type: Type.STRING },
+        phoneNumber: { type: Type.STRING },
+      },
+      required: ['contactName'],
+    },
+  },
+  {
+    name: 'open_url',
+    description: 'Open a URL in Chrome on the virtual phone.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        url: { type: Type.STRING },
+      },
+      required: ['url'],
+    },
+  },
+  {
+    name: 'search_play_store',
+    description: 'Search Play Store on the virtual phone.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        query: { type: Type.STRING },
+      },
+      required: ['query'],
+    },
+  },
+  {
+    name: 'navigate_system',
+    description: 'Navigate virtual phone globally: home, back, recents, app_drawer.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        action: { type: Type.STRING },
+      },
+      required: ['action'],
+    },
+  },
+  {
+    name: 'create_alarm_or_timer',
+    description: 'Create an alarm in Clock app.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        label: { type: Type.STRING },
+        timeString: { type: Type.STRING },
+      },
+      required: ['label', 'timeString'],
+    },
+  },
+  {
+    name: 'capture_screenshot',
+    description: 'Inspect current virtual phone screen UI hierarchy.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        note: { type: Type.STRING },
+      },
     },
   },
 ];
@@ -231,18 +355,124 @@ function buildRealAdbMeta(name: string, args: Record<string, unknown>) {
   }
 }
 
+function buildVirtualActionMeta(name: string, args: Record<string, unknown>) {
+  switch (name) {
+    case 'open_app': {
+      const pkg = String(args.packageName || 'com.whatsapp');
+      const appName = String(args.appName || pkg);
+      return {
+        adbEquivalent: `adb shell monkey -p ${pkg} -c android.intent.category.LAUNCHER 1`,
+        accessibilityStep: `Launch intent for ${appName} (${pkg})`,
+        riskLevel: 'safe' as const,
+        humanLabel: `Open ${appName}`,
+      };
+    }
+    case 'send_whatsapp_message': {
+      const contact = String(args.contactName || 'Contact');
+      const isVoice = Boolean(args.isVoiceNote);
+      const text = String(args.messageText || '');
+      const dur = Number(args.voiceDurationSec || 5);
+      return {
+        adbEquivalent: isVoice
+          ? `adb shell am start -n com.whatsapp/.Conversation && input swipe 980 2140 980 2140 ${dur * 1000}`
+          : `adb shell am start -a android.intent.action.SEND -t text/plain --es android.intent.extra.TEXT "${text.replace(/"/g, '\\"')}"`,
+        accessibilityStep: isVoice
+          ? `Find "${contact}" -> Hold com.whatsapp:id/voice_note_btn (${dur}s)`
+          : `Find "${contact}" -> Set com.whatsapp:id/entry -> Click com.whatsapp:id/send`,
+        riskLevel: 'confirm_recommended' as const,
+        humanLabel: isVoice
+          ? `Send WhatsApp voice note (${dur}s) to ${contact}`
+          : `Send WhatsApp message to ${contact}`,
+      };
+    }
+    case 'uninstall_app': {
+      const pkg = String(args.packageName || '');
+      const appName = String(args.appName || pkg);
+      return {
+        adbEquivalent: `adb uninstall ${pkg}`,
+        accessibilityStep: `Dispatch ACTION_DELETE(${pkg}) -> Click "OK"`,
+        riskLevel: 'confirm_recommended' as const,
+        humanLabel: `Uninstall ${appName}`,
+      };
+    }
+    case 'install_app': {
+      const pkg = String(args.packageName || '');
+      const appName = String(args.appName || pkg);
+      return {
+        adbEquivalent: `adb shell am start -a android.intent.action.VIEW -d "market://details?id=${pkg}"`,
+        accessibilityStep: `Play Store -> Install ${appName}`,
+        riskLevel: 'safe' as const,
+        humanLabel: `Install ${appName}`,
+      };
+    }
+    case 'toggle_device_setting': {
+      const setting = String(args.setting || 'wifi');
+      const val =
+        args.numericValue !== undefined ? `${args.numericValue}%` : args.enabled ? 'ON' : 'OFF';
+      return {
+        adbEquivalent:
+          setting === 'wifi'
+            ? `adb shell svc wifi ${args.enabled ? 'enable' : 'disable'}`
+            : `adb shell settings put global ${setting} ${args.enabled ? 1 : 0}`,
+        accessibilityStep: `Update setting ${setting} -> ${val}`,
+        riskLevel: 'safe' as const,
+        humanLabel: `Set ${setting} to ${val}`,
+      };
+    }
+    case 'make_phone_call': {
+      const contact = String(args.contactName || args.phoneNumber || 'Contact');
+      return {
+        adbEquivalent: `adb shell am start -a android.intent.action.CALL -d tel:${String(args.phoneNumber || '03001234567')}`,
+        accessibilityStep: `Open Dialer -> Call ${contact}`,
+        riskLevel: 'confirm_recommended' as const,
+        humanLabel: `Call ${contact}`,
+      };
+    }
+    case 'open_url': {
+      const url = String(args.url || 'https://google.com');
+      return {
+        adbEquivalent: `adb shell am start -a android.intent.action.VIEW -d "${url}"`,
+        accessibilityStep: `Open Chrome -> ${url}`,
+        riskLevel: 'safe' as const,
+        humanLabel: `Open ${url}`,
+      };
+    }
+    case 'search_play_store':
+      return {
+        adbEquivalent: `adb shell am start -a android.intent.action.VIEW -d "market://search?q=${encodeURIComponent(String(args.query || ''))}"`,
+        accessibilityStep: `Play Store search "${String(args.query || '')}"`,
+        riskLevel: 'safe' as const,
+        humanLabel: `Search Play Store for "${String(args.query || '')}"`,
+      };
+    case 'navigate_system':
+      return {
+        adbEquivalent: `adb shell input keyevent 3`,
+        accessibilityStep: `Global Action ${String(args.action || 'home').toUpperCase()}`,
+        riskLevel: 'safe' as const,
+        humanLabel: `Navigate ${String(args.action || 'home')}`,
+      };
+    case 'create_alarm_or_timer':
+      return {
+        adbEquivalent: `adb shell am start -a android.intent.action.SET_ALARM`,
+        accessibilityStep: `Clock -> Set "${String(args.label || 'Alarm')}" at ${String(args.timeString || '07:00 AM')}`,
+        riskLevel: 'safe' as const,
+        humanLabel: `Set alarm "${String(args.label || 'Alarm')}" at ${String(args.timeString || '07:00 AM')}`,
+      };
+    default:
+      return {
+        adbEquivalent: `adb exec-out screencap -p > screen.png`,
+        accessibilityStep: `Inspect virtual UI tree`,
+        riskLevel: 'safe' as const,
+        humanLabel: `Inspect screen`,
+      };
+  }
+}
+
 app.post('/api/agent/command', async (req, res) => {
   const startTime = Date.now();
   try {
-    const {
-      command,
-      screenshotBase64,
-      uiNodes,
-      installedPackages,
-      deviceInfo,
-      stepIndex,
-      history,
-    } = req.body as {
+    const body = req.body as {
+      mode?: 'real' | 'virtual';
       command?: string;
       screenshotBase64?: string;
       uiNodes?: unknown[];
@@ -250,9 +480,12 @@ app.post('/api/agent/command', async (req, res) => {
       deviceInfo?: Record<string, unknown>;
       stepIndex?: number;
       history?: string[];
+      deviceState?: Record<string, unknown>;
+      uiTree?: unknown[];
     };
 
-    if (!command || typeof command !== 'string' || !command.trim()) {
+    const command = body.command?.trim();
+    if (!command) {
       res.status(400).json({ error: 'Command text is required.' });
       return;
     }
@@ -264,34 +497,88 @@ app.post('/api/agent/command', async (req, res) => {
       return;
     }
 
+    const detectedLanguage = /(kro|krdo|bhejo|me|ko|hai|kaho|bolun|delete|sarf|kara)/i.test(
+      command
+    )
+      ? 'Roman Urdu / Hinglish'
+      : 'English';
+
+    // VIRTUAL MOBILE MODE
+    if (body.mode === 'virtual') {
+      const systemInstruction = `You are Mobilis, an ultra-fast autonomous Android mobile control AI operating a virtual Android 15 smartphone.
+You understand Roman Urdu (Hinglish), Urdu, and English fluently.
+Translate the user's request immediately into concrete mobile tool calls:
+- For WhatsApp text: call send_whatsapp_message with isVoiceNote=false.
+- For WhatsApp voice note: call send_whatsapp_message with isVoiceNote=true and voiceDurationSec=5.
+- For deleting/uninstalling an app: find it in installedApps and call uninstall_app immediately.
+- Keep your text reply concise and in the user's language style.`;
+
+      const contextPrompt = `Current Virtual Device State:
+${JSON.stringify(body.deviceState ?? {}, null, 2)}
+
+Visible Accessibility UI Tree:
+${JSON.stringify(body.uiTree ?? [], null, 2)}
+
+User Command: "${command}"`;
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: contextPrompt,
+        config: {
+          systemInstruction,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          tools: [{ functionDeclarations: virtualPhoneDeclarations }],
+        },
+      });
+
+      const functionCalls = response.functionCalls ?? [];
+      const actions = functionCalls.map((fc, idx) => {
+        const name = fc.name ?? 'capture_screenshot';
+        const args = (fc.args ?? {}) as Record<string, unknown>;
+        return {
+          id: fc.id || `vact_${Date.now()}_${idx}`,
+          toolName: name,
+          args,
+          ...buildVirtualActionMeta(name, args),
+        };
+      });
+
+      const latencyMs = Date.now() - startTime;
+      const reply =
+        response.text?.trim() ||
+        (actions.length > 0
+          ? `Executed ${actions.map((a) => a.humanLabel).join(' → ')}.`
+          : 'Command processed.');
+
+      res.json({
+        reply,
+        detectedLanguage,
+        reasoningSummary: `Planned ${actions.length} virtual Android action(s)`,
+        actions,
+        latencyMs,
+      });
+      return;
+    }
+
+    // REAL PHYSICAL PHONE ADB MODE
     const systemInstruction = `You are Mobilis, an autonomous real-device Android UI agent (AppAgent + DroidRun architecture).
 You control a REAL physical Android phone over ADB. You understand Roman Urdu (Hinglish), Urdu, and English fluently.
+Choose the next immediate action(s) needed on the real screen using exact (cx, cy) coordinates from the UI XML nodes or screenshot, or launch_package / uninstall_package / toggle_system_setting. Call task_completed when finished.`;
 
-How you work in this multi-step loop:
-1. You receive the REAL current screenshot of the phone, the parsed UI XML nodes with exact pixel center coordinates (cx, cy), and the list of installed 3rd-party packages.
-2. Choose the next immediate action(s) needed to accomplish the user's goal on this real screen.
-   - To open an app like WhatsApp, check installedPackages (e.g., com.whatsapp) and call launch_package.
-   - To uninstall an app (e.g., "TikTok delete kardo"), find its package in installedPackages (e.g., com.zhiliaoapp.musically) and call uninstall_package immediately.
-   - Inside WhatsApp or any open app, inspect the UI XML nodes AND screenshot:
-     * To message someone: tap the Search icon or contact row's exact (cx, cy), then tap the message EditText, then call type_text, then tap the Send button.
-     * To send a voice note: once inside the contact's chat, locate the mic/voice note button (often com.whatsapp:id/voice_note_btn or bottom-right mic icon) and call long_press(x, y, durationMs=4500).
-   - Once the requested action is visibly completed on the phone screen (or after executing a direct single-shot command like uninstall_package or toggle_system_setting), call task_completed.
-3. Never invent fake coordinates—always pick (cx, cy) from the provided UI XML nodes or clearly visible elements in the screenshot.`;
-
-    const promptText = `User Command: "${command.trim()}"
-Step Index: ${stepIndex ?? 1}
-Device Info: ${JSON.stringify(deviceInfo ?? {})}
-Previous Steps Taken: ${JSON.stringify(history ?? [])}
-Installed 3rd-Party Packages: ${JSON.stringify(installedPackages ?? [])}
+    const promptText = `User Command: "${command}"
+Step Index: ${body.stepIndex ?? 1}
+Device Info: ${JSON.stringify(body.deviceInfo ?? {})}
+Previous Steps Taken: ${JSON.stringify(body.history ?? [])}
+Installed 3rd-Party Packages: ${JSON.stringify(body.installedPackages ?? [])}
 Current UI XML Nodes:
-${JSON.stringify(uiNodes ?? [], null, 2)}`;
+${JSON.stringify(body.uiNodes ?? [], null, 2)}`;
 
     const parts: Part[] = [];
-    if (screenshotBase64 && screenshotBase64.length > 50) {
+    if (body.screenshotBase64 && body.screenshotBase64.length > 50) {
       parts.push({
         inlineData: {
           mimeType: 'image/png',
-          data: screenshotBase64,
+          data: body.screenshotBase64,
         },
       });
     }
@@ -311,18 +598,16 @@ ${JSON.stringify(uiNodes ?? [], null, 2)}`;
     const actions = functionCalls.map((fc, idx) => {
       const name = fc.name ?? 'task_completed';
       const args = (fc.args ?? {}) as Record<string, unknown>;
-      const meta = buildRealAdbMeta(name, args);
       return {
         id: fc.id || `act_${Date.now()}_${idx}`,
         toolName: name,
         args,
-        ...meta,
+        ...buildRealAdbMeta(name, args),
       };
     });
 
     const completed =
       actions.some((a) => a.toolName === 'task_completed') || actions.length === 0;
-
     const latencyMs = Date.now() - startTime;
     const reply =
       response.text?.trim() ||
@@ -332,22 +617,117 @@ ${JSON.stringify(uiNodes ?? [], null, 2)}`;
 
     res.json({
       reply,
-      detectedLanguage: /(kro|krdo|bhejo|me|ko|hai|kaho|bolun|delete|sarf|kara)/i.test(command)
-        ? 'Roman Urdu / Hinglish'
-        : 'English',
-      reasoningSummary: `Step ${stepIndex ?? 1}: ${actions.length} real ADB action(s) planned`,
+      detectedLanguage,
+      reasoningSummary: `Step ${body.stepIndex ?? 1}: ${actions.length} real ADB action(s) planned`,
       actions,
       completed,
       latencyMs,
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : 'Failed to plan real-device action';
+    const message = err instanceof Error ? err.message : 'Failed to plan mobile action';
     console.error('Gemini agent error:', err);
     res.status(500).json({ error: message });
   }
 });
 
-// Safe ADB bridge status check
+app.post('/api/whatsapp/reply', async (req, res) => {
+  try {
+    const { contactName, recentMessages, incomingMessage, isVoiceNote } = req.body as {
+      contactName?: string;
+      recentMessages?: Array<{ sender: string; text: string; type: string }>;
+      incomingMessage?: string;
+      isVoiceNote?: boolean;
+    };
+
+    if (!contactName || !incomingMessage) {
+      res.status(400).json({ error: 'contactName and incomingMessage are required.' });
+      return;
+    }
+
+    if (!process.env.GEMINI_API_KEY) {
+      res.status(500).json({ error: 'GEMINI_API_KEY is missing. Please configure it in Settings > Secrets.' });
+      return;
+    }
+
+    const personaHints: Record<string, string> = {
+      Abdullah: 'Helpful office colleague and close friend. Speaks natural Roman Urdu or English.',
+      Ali: 'Tech-savvy friend working on projects together. Speaks casual Roman Urdu or English.',
+      Ammi: 'Warm caring mother. Speaks affectionate Roman Urdu (e.g., beta, khana khaya, khayal rakhna).',
+      Sara: 'Friendly coworker/designer. Responds naturally like "Ji kya baat hai?", "Boliye?", or directly answers questions.',
+      Hamza: 'Energetic best friend who loves cricket and hangouts. Speaks casual Roman Urdu.',
+    };
+
+    const persona =
+      personaHints[contactName] ||
+      'Real person chatting naturally on WhatsApp in Roman Urdu or English.';
+
+    const systemInstruction = `You are "${contactName}" chatting live on WhatsApp.
+Persona: ${persona}
+
+Strict Rules:
+1. Read the user's latest message carefully and reply DIRECTLY to what they just said or asked.
+2. NEVER say generic robotic phrases like "message mil gaya", "message received", "got your message", or "I understand".
+3. If the user sends a short greeting or calls your attention (like "Hi", "Salam", "Suno", "Sara", "Kese ho"), reply naturally like a real human (e.g., "Ji kya baat hai?", "Walaikum Assalam, sab theek! Tum sunao?", "Ji boliye?").
+4. If the user states a plan or asks a question (e.g., "10 min me a raha hun", "meeting start ho rahi hai", "kal free ho?"), respond specifically to that exact topic (e.g., "Theek hai bhai jaldi aao, me wait kar raha hun", "Okay me abhi join kar rahi hun").
+5. Keep it concise (1-2 natural WhatsApp sentences) in the SAME language style as the user's message (Roman Urdu if Roman Urdu, English if English).`;
+
+    const response = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: `Recent chat history:
+${JSON.stringify(recentMessages ?? [], null, 2)}
+
+User just sent (${isVoiceNote ? 'Voice Note' : 'Text Message'}): "${incomingMessage}"
+
+Respond directly as ${contactName}.`,
+      config: {
+        systemInstruction,
+        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            replyText: { type: Type.STRING, description: 'Direct, natural WhatsApp reply to the user message' },
+            replyType: { type: Type.STRING, description: 'text or voice' },
+            voiceDurationSec: { type: Type.INTEGER, description: 'Duration 3-7 if voice' },
+          },
+          required: ['replyText', 'replyType'],
+        },
+      },
+    });
+
+    const rawText = (response.text ?? '').trim();
+    const cleaned = rawText
+      .replace(/^```json\s*/i, '')
+      .replace(/^```\s*/i, '')
+      .replace(/\s*```$/i, '')
+      .trim();
+
+    let parsed: { replyText?: string; replyType?: string; voiceDurationSec?: number } = {};
+    try {
+      parsed = JSON.parse(cleaned);
+    } catch {
+      if (cleaned) {
+        parsed = { replyText: cleaned, replyType: 'text' };
+      }
+    }
+
+    if (!parsed.replyText || !parsed.replyText.trim()) {
+      res.status(502).json({ error: 'Empty reply returned from Gemini.' });
+      return;
+    }
+
+    res.json({
+      replyText: parsed.replyText.trim(),
+      replyType: isVoiceNote && parsed.replyType === 'voice' ? 'voice' : 'text',
+      voiceDurationSec: parsed.voiceDurationSec || 4,
+    });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Failed to generate reply';
+    console.error('WhatsApp reply error:', err);
+    res.status(500).json({ error: message });
+  }
+});
+
 app.get('/api/adb/status', async (_req, res) => {
   try {
     const { stdout } = await execFileAsync('adb', ['devices', '-l'], { timeout: 3000 });

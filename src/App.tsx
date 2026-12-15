@@ -1,13 +1,16 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   Check,
+  Cpu,
   Eye,
   EyeOff,
   Mic,
   MicOff,
+  RotateCcw,
   Send,
   ShieldAlert,
+  Smartphone,
   Square,
   Terminal,
   Trash2,
@@ -17,48 +20,65 @@ import type {
   AgentStepResponse,
   ExecutionLogEntry,
   PlannedRealAction,
+  PlannedVirtualAction,
   RealDeviceInfo,
   RealUiNode,
+  VirtualDeviceState,
+  VirtualInstalledApp,
+  VirtualPlanResponse,
 } from './types/agent';
 import {
   connectViaWebUsb,
   connectViaWirelessBridge,
   type RealPhoneController,
 } from './services/realPhoneBridge';
+import {
+  buildVirtualUiTree,
+  INITIAL_VIRTUAL_DEVICE_STATE,
+  PLAY_STORE_CATALOG,
+} from './data/virtualDeviceState';
 import { downloadAndroidAgentZip } from './utils/kotlinProjectExporter';
 import { RealPhoneViewport } from './components/RealPhoneViewport';
+import { VirtualPhoneViewport } from './components/VirtualPhoneViewport';
 import { AndroidSourcePanel } from './components/AndroidSourcePanel';
 import { DeviceBridgePanel } from './components/DeviceBridgePanel';
 import { ArchitecturePanel } from './components/ArchitecturePanel';
 
 type WorkspaceTab = 'studio' | 'bridge' | 'source' | 'architecture';
+type PhoneMode = 'virtual' | 'real';
 
 interface PendingConfirmation {
-  command: string;
-  action: PlannedRealAction;
+  label: string;
+  adbCommand: string;
   resolve: (approved: boolean) => void;
 }
+
+const VIRTUAL_STORAGE_KEY = 'mobilis_virtual_device_v1';
 
 const PRESET_COMMANDS = [
   {
     label: 'WhatsApp Abdullah (Text)',
-    command: 'WhatsApp open kro aur Abdullah ko message bhejo ke me 10 min me a raha hun',
+    command: 'WhatsApp me Abdullah ko msg kro ke me 10 min me a raha hun',
   },
   {
     label: 'WhatsApp Abdullah (Voice)',
-    command: 'WhatsApp me Abdullah ko 5 sec ka voice note send kro',
+    command: 'WhatsApp me Abdullah ko 5 sec ka voice note bhejo ke meeting start ho rahi hai',
   },
   {
     label: 'Delete TikTok',
-    command: 'TikTok app ko phone se uninstall/delete kardo',
+    command: 'TikTok app ko foran delete kardo',
   },
   {
-    label: 'Wi-Fi Off',
-    command: 'Phone ka Wi-Fi band kardo',
+    label: 'Wi-Fi Off & Torch On',
+    command: 'Wi-Fi band kro aur flashlight on krdo',
   },
   {
-    label: 'Open Settings',
-    command: 'Mobile ki Settings open kro',
+    label: 'Call Ali',
+    command: 'Ali ko phone call milao',
+  },
+  {
+    label: 'Set Alarm',
+    command: 'Subah 06:00 AM ka alarm set kro Workout ke naam se',
   },
 ];
 
@@ -68,36 +88,74 @@ function sleep(ms: number) {
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('studio');
+  const [phoneMode, setPhoneMode] = useState<PhoneMode>('virtual');
+
+  // Real Phone ADB State
   const controllerRef = useRef<RealPhoneController | null>(null);
   const stopLoopRef = useRef(false);
-
   const [deviceInfo, setDeviceInfo] = useState<RealDeviceInfo | null>(null);
   const [screenshotUrl, setScreenshotUrl] = useState<string | null>(null);
-  const [screenshotBase64, setScreenshotBase64] = useState<string>('');
   const [uiNodes, setUiNodes] = useState<RealUiNode[]>([]);
   const [installedPackages, setInstalledPackages] = useState<string[]>([]);
   const [connectionStatus, setConnectionStatus] = useState<string | null>(null);
 
+  // Virtual Mobile Simulator State
+  const [virtualState, setVirtualState] = useState<VirtualDeviceState>(() => {
+    try {
+      const saved = localStorage.getItem(VIRTUAL_STORAGE_KEY);
+      if (saved) return JSON.parse(saved) as VirtualDeviceState;
+    } catch {
+      // ignore invalid cache
+    }
+    return INITIAL_VIRTUAL_DEVICE_STATE;
+  });
+  const [activeTapTarget, setActiveTapTarget] = useState<{
+    x: number;
+    y: number;
+    label: string;
+  } | null>(null);
+  const [recordingVoiceFor, setRecordingVoiceFor] = useState<string | null>(null);
+  const [typingContactId, setTypingContactId] = useState<string | null>(null);
+  const virtualStateRef = useRef<VirtualDeviceState>(virtualState);
+
+  // Shared Console State
   const [commandInput, setCommandInput] = useState('');
   const [isBusy, setIsBusy] = useState(false);
   const [isRunningAgent, setIsRunningAgent] = useState(false);
   const [fastAutoExecute, setFastAutoExecute] = useState(true);
   const [showUiOverlay, setShowUiOverlay] = useState(false);
   const [activeAgentBanner, setActiveAgentBanner] = useState<string | null>(null);
-
   const [agentReply, setAgentReply] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [pendingConfirmation, setPendingConfirmation] = useState<PendingConfirmation | null>(null);
   const [logs, setLogs] = useState<ExecutionLogEntry[]>([]);
-
   const [isListening, setIsListening] = useState(false);
   const recognitionRef = useRef<{ stop: () => void } | null>(null);
+
+  useEffect(() => {
+    virtualStateRef.current = virtualState;
+    try {
+      localStorage.setItem(VIRTUAL_STORAGE_KEY, JSON.stringify(virtualState));
+    } catch {
+      // ignore quota
+    }
+  }, [virtualState]);
+
+  useEffect(() => {
+    if (!virtualState.lastToast) return;
+    const timer = setTimeout(() => {
+      setVirtualState((p) => ({ ...p, lastToast: null }));
+    }, 2800);
+    return () => clearTimeout(timer);
+  }, [virtualState.lastToast]);
 
   useEffect(() => {
     return () => {
       if (screenshotUrl) URL.revokeObjectURL(screenshotUrl);
     };
   }, [screenshotUrl]);
+
+  const virtualUiTree = useMemo(() => buildVirtualUiTree(virtualState), [virtualState]);
 
   const appendLog = (entry: Omit<ExecutionLogEntry, 'id' | 'timestamp'>) => {
     const now = new Date().toLocaleTimeString([], {
@@ -116,11 +174,17 @@ export default function App() {
     ]);
   };
 
+  const askConfirmation = (label: string, adbCommand: string): Promise<boolean> => {
+    return new Promise((resolve) => {
+      setPendingConfirmation({ label, adbCommand, resolve });
+    });
+  };
+
+  // --- REAL PHONE METHODS ---
   const refreshRealPhoneState = async (ctrl?: RealPhoneController) => {
     const active = ctrl || controllerRef.current;
     if (!active) return null;
     const captured = await active.captureScreen();
-    setScreenshotBase64(captured.screenshotBase64);
     setScreenshotUrl((prev) => {
       if (prev) URL.revokeObjectURL(prev);
       return captured.screenshotUrl;
@@ -133,6 +197,7 @@ export default function App() {
     setErrorMessage(null);
     setIsBusy(true);
     setActiveTab('studio');
+    setPhoneMode('real');
     try {
       const ctrl = await connectViaWebUsb((msg) => setConnectionStatus(msg));
       controllerRef.current = ctrl;
@@ -149,8 +214,7 @@ export default function App() {
         detail: `Serial: ${ctrl.info.serial} · ${pkgs.length} 3rd-party packages detected`,
       });
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'USB connection failed';
-      setErrorMessage(msg);
+      setErrorMessage(err instanceof Error ? err.message : 'USB connection failed');
       setConnectionStatus(null);
     } finally {
       setIsBusy(false);
@@ -161,7 +225,8 @@ export default function App() {
     setErrorMessage(null);
     setIsBusy(true);
     setActiveTab('studio');
-    setConnectionStatus('Connecting to local Wireless ADB Bridge (ws://127.0.0.1:8765)...');
+    setPhoneMode('real');
+    setConnectionStatus('Connecting to Wireless ADB Bridge (ws://127.0.0.1:8765)...');
     try {
       const ctrl = await connectViaWirelessBridge();
       controllerRef.current = ctrl;
@@ -177,27 +242,25 @@ export default function App() {
         detail: `${pkgs.length} 3rd-party packages detected`,
       });
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Wireless bridge connection failed';
-      setErrorMessage(msg);
+      setErrorMessage(err instanceof Error ? err.message : 'Wireless bridge connection failed');
       setConnectionStatus(null);
     } finally {
       setIsBusy(false);
     }
   };
 
-  const handleDisconnect = async () => {
+  const handleDisconnectReal = async () => {
     stopLoopRef.current = true;
     await controllerRef.current?.disconnect().catch(() => {});
     controllerRef.current = null;
     setDeviceInfo(null);
     setScreenshotUrl(null);
-    setScreenshotBase64('');
     setUiNodes([]);
     setInstalledPackages([]);
     setConnectionStatus(null);
   };
 
-  const handleManualTap = async (x: number, y: number) => {
+  const handleManualTapReal = async (x: number, y: number) => {
     const ctrl = controllerRef.current;
     if (!ctrl || isBusy) return;
     setIsBusy(true);
@@ -220,7 +283,7 @@ export default function App() {
     }
   };
 
-  const handleKeyEvent = async (keycode: number) => {
+  const handleKeyEventReal = async (keycode: number) => {
     const ctrl = controllerRef.current;
     if (!ctrl || isBusy) return;
     setIsBusy(true);
@@ -242,29 +305,466 @@ export default function App() {
     }
   };
 
-  const askConfirmation = (command: string, action: PlannedRealAction): Promise<boolean> => {
-    return new Promise((resolve) => {
-      setPendingConfirmation({ command, action, resolve });
+  // --- VIRTUAL PHONE METHODS ---
+  const handleVirtualUninstall = (packageName: string, appName: string) => {
+    setVirtualState((prev) => ({
+      ...prev,
+      installedApps: prev.installedApps.filter(
+        (a) => a.packageName !== packageName || Boolean(a.systemApp)
+      ),
+      lastToast: `Uninstalled ${appName}`,
+    }));
+  };
+
+  const handleVirtualInstall = (app: VirtualInstalledApp) => {
+    setVirtualState((prev) => {
+      if (prev.installedApps.some((a) => a.packageName === app.packageName)) return prev;
+      return {
+        ...prev,
+        installedApps: [...prev.installedApps, app],
+        lastToast: `Installed ${app.name}`,
+      };
     });
   };
 
+  const triggerContactReply = async (
+    contactId: string,
+    contactName: string,
+    incomingMessage: string,
+    isVoiceNote: boolean
+  ) => {
+    try {
+      await sleep(700);
+      setTypingContactId(contactId);
+
+      const contactObj = virtualStateRef.current.contacts.find((c) => c.id === contactId);
+      const recentMessages = (contactObj?.messages || []).slice(-8).map((m) => ({
+        sender: m.sender,
+        text: m.text,
+        type: m.type,
+      }));
+
+      const res = await fetch('/api/whatsapp/reply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contactName,
+          recentMessages,
+          incomingMessage,
+          isVoiceNote,
+        }),
+      });
+
+      const data = (await res.json()) as {
+        replyText?: string;
+        replyType?: 'text' | 'voice';
+        voiceDurationSec?: number;
+        error?: string;
+      };
+
+      if (!res.ok || !data.replyText) {
+        throw new Error(data.error || 'Could not generate WhatsApp contact reply.');
+      }
+
+      const replyText = data.replyText;
+      const replyType = data.replyType === 'voice' ? 'voice' : 'text';
+      const nowReplyTime = new Date().toLocaleTimeString([], {
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+
+      setVirtualState((prev) => ({
+        ...prev,
+        contacts: prev.contacts.map((c) =>
+          c.id === contactId
+            ? {
+                ...c,
+                messages: [
+                  ...c.messages,
+                  {
+                    id: `m_reply_${Date.now()}`,
+                    sender: 'contact',
+                    type: replyType,
+                    text: replyText,
+                    voiceDurationSec:
+                      replyType === 'voice' ? data.voiceDurationSec || 4 : undefined,
+                    timestamp: nowReplyTime,
+                    status: 'read',
+                  },
+                ],
+              }
+            : c
+        ),
+        lastToast: `${contactName}: ${replyText}`,
+      }));
+
+      appendLog({
+        command: `Reply from ${contactName}`,
+        phase: 'done',
+        title: `${contactName} replied on WhatsApp`,
+        detail: replyType === 'voice' ? `Voice note: "${replyText}"` : replyText,
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Reply failed';
+      setErrorMessage(msg);
+      appendLog({
+        command: `Reply from ${contactName}`,
+        phase: 'error',
+        title: `WhatsApp reply error (${contactName})`,
+        detail: msg,
+      });
+    } finally {
+      setTypingContactId((curr) => (curr === contactId ? null : curr));
+    }
+  };
+
+  const executeVirtualSequence = async (command: string, actions: PlannedVirtualAction[]) => {
+    for (const action of actions) {
+      if (stopLoopRef.current) break;
+
+      if (!fastAutoExecute && action.riskLevel === 'confirm_recommended') {
+        setActiveAgentBanner(`Confirm: ${action.humanLabel}`);
+        const approved = await askConfirmation(action.humanLabel, action.adbEquivalent);
+        setPendingConfirmation(null);
+        if (!approved) {
+          appendLog({
+            command,
+            phase: 'confirm',
+            title: 'Cancelled by user',
+            detail: action.humanLabel,
+          });
+          continue;
+        }
+      }
+
+      setActiveAgentBanner(action.humanLabel);
+      appendLog({
+        command,
+        phase: 'act',
+        title: action.humanLabel,
+        detail: action.accessibilityStep,
+        adbCommand: action.adbEquivalent,
+      });
+
+      const { toolName, args } = action;
+
+      if (toolName === 'open_app') {
+        const pkg = String(args.packageName || '').toLowerCase();
+        const name = String(args.appName || '').toLowerCase();
+        setActiveTapTarget({ x: 35, y: 40, label: String(args.appName || pkg) });
+        await sleep(250);
+        setVirtualState((prev) => {
+          const found = prev.installedApps.find(
+            (a) => a.packageName.toLowerCase() === pkg || a.name.toLowerCase().includes(name)
+          );
+          if (!found) return { ...prev, lastToast: `${args.appName || pkg} is not installed` };
+          const map: Record<string, VirtualDeviceState['currentScreen']> = {
+            whatsapp: 'whatsapp',
+            settings: 'settings',
+            play_store: 'play_store',
+            phone: 'phone',
+            chrome: 'chrome',
+            clock: 'clock',
+            camera: 'camera',
+          };
+          return {
+            ...prev,
+            currentScreen: map[found.id] ?? 'app_drawer',
+            activeChatContactId: null,
+            lastToast: `Opened ${found.name}`,
+          };
+        });
+      } else if (toolName === 'send_whatsapp_message') {
+        const contactQuery = String(args.contactName || '').trim().toLowerCase();
+        const messageText = String(args.messageText || 'Assalam o Alaikum');
+        const isVoice = Boolean(args.isVoiceNote);
+        const duration = Number(args.voiceDurationSec || 5);
+
+        setVirtualState((prev) => ({
+          ...prev,
+          currentScreen: 'whatsapp',
+          activeChatContactId: null,
+        }));
+        setActiveTapTarget({ x: 45, y: 26, label: String(args.contactName || 'Contact') });
+        await sleep(300);
+
+        let resolvedId = '';
+        let resolvedName = String(args.contactName || 'Abdullah');
+        setVirtualState((prev) => {
+          const matched = prev.contacts.find((c) =>
+            c.name.toLowerCase().includes(contactQuery)
+          );
+          if (matched) {
+            resolvedId = matched.id;
+            resolvedName = matched.name;
+            return {
+              ...prev,
+              currentScreen: 'whatsapp_chat',
+              activeChatContactId: matched.id,
+            };
+          }
+          const newId = contactQuery.replace(/\s+/g, '_') || `c_${Date.now()}`;
+          resolvedId = newId;
+          return {
+            ...prev,
+            currentScreen: 'whatsapp_chat',
+            activeChatContactId: newId,
+            contacts: [
+              {
+                id: newId,
+                name: resolvedName,
+                phone: '+92 300 0000000',
+                statusText: 'Online',
+                lastSeen: 'Just now',
+                avatarColor: '#2563EB',
+                messages: [],
+              },
+              ...prev.contacts,
+            ],
+          };
+        });
+
+        await sleep(280);
+        if (isVoice) {
+          setActiveTapTarget({ x: 88, y: 89, label: 'Voice Note' });
+          setRecordingVoiceFor(resolvedName);
+          await sleep(900);
+          setRecordingVoiceFor(null);
+        } else {
+          setActiveTapTarget({ x: 45, y: 89, label: 'Send Text' });
+          await sleep(260);
+        }
+
+        const nowTime = new Date().toLocaleTimeString([], {
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+        setVirtualState((prev) => ({
+          ...prev,
+          contacts: prev.contacts.map((c) =>
+            c.id === (resolvedId || prev.activeChatContactId)
+              ? {
+                  ...c,
+                  messages: [
+                    ...c.messages,
+                    {
+                      id: `m_${Date.now()}`,
+                      sender: 'me',
+                      type: isVoice ? 'voice' : 'text',
+                      text: messageText,
+                      voiceDurationSec: isVoice ? duration : undefined,
+                      timestamp: nowTime,
+                      status: 'delivered',
+                    },
+                  ],
+                }
+              : c
+          ),
+          lastToast: isVoice
+            ? `Voice note sent to ${resolvedName}`
+            : `Message sent to ${resolvedName}`,
+        }));
+
+        const targetContactId = resolvedId || virtualState.activeChatContactId || 'abdullah';
+        void triggerContactReply(targetContactId, resolvedName, messageText, isVoice);
+      } else if (toolName === 'uninstall_app') {
+        const pkg = String(args.packageName || '').toLowerCase();
+        const name = String(args.appName || '').toLowerCase();
+        setVirtualState((prev) => ({ ...prev, currentScreen: 'app_manager' }));
+        setActiveTapTarget({ x: 82, y: 38, label: `Delete ${args.appName}` });
+        await sleep(340);
+        setVirtualState((prev) => {
+          const target = prev.installedApps.find(
+            (a) => a.packageName.toLowerCase() === pkg || a.name.toLowerCase().includes(name)
+          );
+          if (!target) return { ...prev, lastToast: `${args.appName || pkg} is not installed` };
+          if (target.systemApp) {
+            return { ...prev, lastToast: `${target.name} is a protected system app` };
+          }
+          return {
+            ...prev,
+            installedApps: prev.installedApps.filter((a) => a.id !== target.id),
+            lastToast: `Deleted ${target.name} (${target.packageName})`,
+          };
+        });
+      } else if (toolName === 'install_app') {
+        const pkg = String(args.packageName || '').toLowerCase();
+        const name = String(args.appName || '').toLowerCase();
+        setVirtualState((prev) => ({ ...prev, currentScreen: 'play_store' }));
+        await sleep(300);
+        const found = PLAY_STORE_CATALOG.find(
+          (a) => a.packageName.toLowerCase() === pkg || a.name.toLowerCase().includes(name)
+        );
+        if (found) handleVirtualInstall(found);
+      } else if (toolName === 'toggle_device_setting') {
+        const setting = String(args.setting || 'wifi');
+        setVirtualState((prev) => {
+          const next = { ...prev.settings };
+          if (setting === 'brightness' && args.numericValue !== undefined) {
+            next.brightness = Math.min(100, Math.max(20, Number(args.numericValue)));
+          } else if (setting === 'volume' && args.numericValue !== undefined) {
+            next.volume = Math.min(100, Math.max(0, Number(args.numericValue)));
+          } else if (setting in next) {
+            const k = setting as keyof typeof next;
+            if (typeof next[k] === 'boolean') {
+              (next[k] as boolean) = args.enabled !== undefined ? Boolean(args.enabled) : !next[k];
+            }
+          }
+          return { ...prev, settings: next, lastToast: action.humanLabel };
+        });
+        await sleep(220);
+      } else if (toolName === 'make_phone_call') {
+        const q = String(args.contactName || '').toLowerCase();
+        setVirtualState((prev) => {
+          const matched = prev.contacts.find((c) => c.name.toLowerCase().includes(q));
+          return {
+            ...prev,
+            currentScreen: 'phone',
+            lastDialedName: matched?.name || String(args.contactName || 'Unknown'),
+            lastDialedNumber: matched?.phone || String(args.phoneNumber || '+92 300 1234567'),
+            callActive: true,
+          };
+        });
+        await sleep(250);
+      } else if (toolName === 'open_url') {
+        setVirtualState((prev) => ({
+          ...prev,
+          currentScreen: 'chrome',
+          browserUrl: String(args.url || 'https://google.com'),
+        }));
+      } else if (toolName === 'search_play_store') {
+        setVirtualState((prev) => ({
+          ...prev,
+          currentScreen: 'play_store',
+          playStoreQuery: String(args.query || ''),
+        }));
+      } else if (toolName === 'navigate_system') {
+        const act = String(args.action || 'home');
+        setVirtualState((prev) => ({
+          ...prev,
+          currentScreen: act === 'app_drawer' ? 'app_drawer' : 'home',
+          activeChatContactId: null,
+        }));
+      } else if (toolName === 'create_alarm_or_timer') {
+        setVirtualState((prev) => ({
+          ...prev,
+          currentScreen: 'clock',
+          alarms: [
+            ...prev.alarms,
+            {
+              id: `al_${Date.now()}`,
+              label: String(args.label || 'Alarm'),
+              time: String(args.timeString || '07:00 AM'),
+              enabled: true,
+            },
+          ],
+          lastToast: `Alarm set: ${String(args.timeString || '07:00 AM')}`,
+        }));
+      } else if (toolName === 'capture_screenshot') {
+        setShowUiOverlay(true);
+      }
+
+      setActiveTapTarget(null);
+    }
+
+    appendLog({
+      command,
+      phase: 'done',
+      title: `Completed ${actions.length} step(s) on Virtual Mobile`,
+      detail: actions.map((a) => a.humanLabel).join(' → '),
+    });
+  };
+
+  // --- UNIFIED RUNNER ---
   const handleRunCommand = async (rawCommand?: string) => {
     const cmd = (rawCommand ?? commandInput).trim();
     if (!cmd || isRunningAgent) return;
 
+    setErrorMessage(null);
+    setAgentReply(null);
+    stopLoopRef.current = false;
+
+    // 1. VIRTUAL MOBILE EXECUTION
+    if (phoneMode === 'virtual') {
+      setIsRunningAgent(true);
+      setIsBusy(true);
+      if (!rawCommand) setCommandInput('');
+
+      appendLog({
+        command: cmd,
+        phase: 'observe',
+        title: 'Observed Virtual Android State',
+        detail: `Screen: ${virtualState.currentScreen} · ${virtualUiTree.length} UI nodes · ${virtualState.installedApps.length} apps`,
+      });
+
+      try {
+        const res = await fetch('/api/agent/command', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            mode: 'virtual',
+            command: cmd,
+            deviceState: {
+              currentScreen: virtualState.currentScreen,
+              activeChatContactId: virtualState.activeChatContactId,
+              settings: virtualState.settings,
+              installedApps: virtualState.installedApps.map((a) => ({
+                name: a.name,
+                packageName: a.packageName,
+                systemApp: Boolean(a.systemApp),
+              })),
+              contacts: virtualState.contacts.map((c) => ({
+                id: c.id,
+                name: c.name,
+                phone: c.phone,
+              })),
+            },
+            uiTree: virtualUiTree,
+          }),
+        });
+
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Agent planning error');
+
+        const plan = data as VirtualPlanResponse;
+        setAgentReply(plan.reply);
+
+        appendLog({
+          command: cmd,
+          phase: 'reason',
+          title: `Planned ${plan.actions.length} virtual action(s)`,
+          detail: `${plan.detectedLanguage} · ${plan.reasoningSummary}`,
+          durationMs: plan.latencyMs,
+        });
+
+        if (plan.actions.length > 0) {
+          await executeVirtualSequence(cmd, plan.actions);
+        }
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Virtual execution failed';
+        setErrorMessage(msg);
+        appendLog({ command: cmd, phase: 'error', title: 'Error', detail: msg });
+      } finally {
+        setActiveAgentBanner(null);
+        setActiveTapTarget(null);
+        setRecordingVoiceFor(null);
+        setIsRunningAgent(false);
+        setIsBusy(false);
+      }
+      return;
+    }
+
+    // 2. REAL PHYSICAL PHONE EXECUTION
     const ctrl = controllerRef.current;
     if (!ctrl || !deviceInfo) {
       setErrorMessage(
-        'Pehle apna real Android phone USB cable ya Wireless ADB Bridge se connect karein (right side par Connect button dabayein).'
+        'Real Phone mode selected: connect your Android phone via USB or Wireless Bridge first, or switch to Virtual Mobile.'
       );
       return;
     }
 
-    setErrorMessage(null);
-    setAgentReply(null);
     setIsRunningAgent(true);
     setIsBusy(true);
-    stopLoopRef.current = false;
     if (!rawCommand) setCommandInput('');
 
     const history: string[] = [];
@@ -290,6 +790,7 @@ export default function App() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
+            mode: 'real',
             command: cmd,
             screenshotBase64: captured.screenshotBase64,
             uiNodes: captured.uiNodes,
@@ -301,9 +802,7 @@ export default function App() {
         });
 
         const data = await res.json();
-        if (!res.ok) {
-          throw new Error(data.error || 'Agent planning error');
-        }
+        if (!res.ok) throw new Error(data.error || 'Agent planning error');
 
         const plan = data as AgentStepResponse;
         setAgentReply(plan.reply);
@@ -334,16 +833,10 @@ export default function App() {
           }
 
           if (!fastAutoExecute && action.riskLevel === 'confirm_recommended') {
-            setActiveAgentBanner(`Waiting for confirmation: ${action.humanLabel}`);
-            const approved = await askConfirmation(cmd, action);
+            setActiveAgentBanner(`Confirm: ${action.humanLabel}`);
+            const approved = await askConfirmation(action.humanLabel, action.adbCommand);
             setPendingConfirmation(null);
             if (!approved) {
-              appendLog({
-                command: cmd,
-                phase: 'confirm',
-                title: 'Cancelled by user',
-                detail: action.humanLabel,
-              });
               finished = true;
               break;
             }
@@ -376,12 +869,7 @@ export default function App() {
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Execution failed';
       setErrorMessage(msg);
-      appendLog({
-        command: cmd,
-        phase: 'error',
-        title: 'Real-device execution error',
-        detail: msg,
-      });
+      appendLog({ command: cmd, phase: 'error', title: 'Error', detail: msg });
     } finally {
       setActiveAgentBanner(null);
       setIsRunningAgent(false);
@@ -517,20 +1005,20 @@ export default function App() {
       <main className="flex-1 px-4 sm:px-6 py-6 sm:py-8">
         {activeTab === 'studio' && (
           <div className="mx-auto max-w-7xl grid grid-cols-1 gap-8 lg:grid-cols-12 items-start">
-            {/* Left Workspace: Real Phone Command Console */}
+            {/* Left Workspace */}
             <div className="lg:col-span-7 space-y-6">
               <div>
                 <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900 text-balance">
-                  Real Android Device Control Agent
+                  Autonomous Mobile Control Agent
                 </h1>
                 <p className="mt-1.5 text-sm text-slate-600 max-w-2xl leading-relaxed">
-                  Connect your physical Android phone via USB or Wireless ADB. Mobilis captures your
-                  real screen and UI XML hierarchy at every step and executes real taps, WhatsApp
-                  messages/voice notes, app deletions, and system controls.
+                  Switch seamlessly between <strong>Virtual Mobile</strong> (instant interactive
+                  Android 15 testing) and <strong>Real Phone</strong> (USB / Wireless ADB control on
+                  your physical device).
                 </p>
               </div>
 
-              {/* Execution Mode & Inspector Toolbar */}
+              {/* Controls Toolbar */}
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
                 <div className="flex items-center gap-2 bg-slate-100 p-1 rounded-lg">
                   <button
@@ -570,8 +1058,23 @@ export default function App() {
                     }`}
                   >
                     {showUiOverlay ? <Eye size={13} /> : <EyeOff size={13} />}
-                    UI XML Overlay
+                    UI Tree Overlay
                   </button>
+
+                  {phoneMode === 'virtual' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setVirtualState(INITIAL_VIRTUAL_DEVICE_STATE);
+                        setAgentReply('Virtual mobile reset to factory defaults.');
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                    >
+                      <RotateCcw size={13} />
+                      Reset Virtual
+                    </button>
+                  )}
+
                   {isRunningAgent && (
                     <button
                       type="button"
@@ -581,7 +1084,7 @@ export default function App() {
                       className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700"
                     >
                       <Square size={12} />
-                      Stop Agent
+                      Stop
                     </button>
                   )}
                 </div>
@@ -625,9 +1128,9 @@ export default function App() {
                   </button>
                 </form>
 
-                {/* Quick Command Presets */}
+                {/* Quick Presets */}
                 <div className="space-y-2">
-                  <div className="text-xs font-medium text-slate-500">Quick Real-Device Commands</div>
+                  <div className="text-xs font-medium text-slate-500">One-Tap Commands</div>
                   <div className="flex flex-wrap gap-2">
                     {PRESET_COMMANDS.map((preset) => (
                       <button
@@ -653,13 +1156,11 @@ export default function App() {
                   <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 space-y-3">
                     <div>
                       <div className="text-xs font-semibold text-amber-900">
-                        Confirm Action on Physical Phone
+                        Confirm Action ({phoneMode === 'real' ? 'Real Phone' : 'Virtual Mobile'})
                       </div>
-                      <p className="mt-1 text-xs text-amber-800">
-                        {pendingConfirmation.action.humanLabel}
-                      </p>
+                      <p className="mt-1 text-xs text-amber-800">{pendingConfirmation.label}</p>
                       <div className="mt-1.5 rounded bg-slate-950 px-2.5 py-1 font-mono text-[11px] text-slate-200">
-                        {pendingConfirmation.action.adbCommand}
+                        {pendingConfirmation.adbCommand}
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
@@ -695,7 +1196,7 @@ export default function App() {
                   <div className="flex items-center gap-2">
                     <Terminal size={15} className="text-slate-500" />
                     <h2 className="font-display text-sm font-semibold text-slate-900">
-                      Real-Device Execution Trace
+                      Execution Trace & ADB Primitives
                     </h2>
                   </div>
                   {logs.length > 0 && (
@@ -712,8 +1213,8 @@ export default function App() {
 
                 {logs.length === 0 ? (
                   <div className="px-4 py-8 text-center text-xs text-slate-500">
-                    Connect your physical Android phone on the right and run a command to see real
-                    screen observations and ADB commands execute live.
+                    Run any voice or text command above on either Virtual Mobile or your connected
+                    Real Phone.
                   </div>
                 ) : (
                   <div className="max-h-[340px] divide-y divide-slate-100 overflow-y-auto thin-scrollbar">
@@ -746,34 +1247,93 @@ export default function App() {
               </div>
             </div>
 
-            {/* Right Column: Live Real Connected Phone Mirror */}
-            <div className="lg:col-span-5 flex flex-col items-center">
-              <RealPhoneViewport
-                deviceInfo={deviceInfo}
-                screenshotUrl={screenshotUrl}
-                uiNodes={uiNodes}
-                showUiOverlay={showUiOverlay}
-                isBusy={isBusy}
-                connectionStatus={connectionStatus}
-                activeAgentBanner={activeAgentBanner}
-                onConnectWebUsb={handleConnectWebUsb}
-                onConnectWireless={handleConnectWireless}
-                onDisconnect={handleDisconnect}
-                onRefreshScreen={() => {
-                  setIsBusy(true);
-                  refreshRealPhoneState().finally(() => setIsBusy(false));
-                }}
-                onManualTap={handleManualTap}
-                onKeyEvent={handleKeyEvent}
-              />
-              {deviceInfo && (
-                <div className="mt-3 flex items-center gap-2 text-xs text-slate-500 tabular-nums">
-                  <span>{deviceInfo.connectionType === 'webusb' ? 'USB ADB' : 'Wireless ADB'}</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{installedPackages.length} 3rd-party apps</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{uiNodes.length} UI nodes</span>
-                </div>
+            {/* Right Column: Dual Target Switcher + Phone Viewport */}
+            <div className="lg:col-span-5 flex flex-col items-center space-y-4">
+              {/* Target Mode Switcher */}
+              <div className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1">
+                <button
+                  type="button"
+                  onClick={() => setPhoneMode('virtual')}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    phoneMode === 'virtual'
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Cpu size={14} />
+                  Virtual Mobile
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPhoneMode('real')}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    phoneMode === 'real'
+                      ? 'bg-blue-600 text-white'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Smartphone size={14} />
+                  Real Phone {deviceInfo ? '(Connected)' : '(ADB)'}
+                </button>
+              </div>
+
+              {phoneMode === 'virtual' ? (
+                <>
+                  <VirtualPhoneViewport
+                    deviceState={virtualState}
+                    setDeviceState={setVirtualState}
+                    uiTree={virtualUiTree}
+                    showAccessibilityOverlay={showUiOverlay}
+                    activeAgentBanner={activeAgentBanner}
+                    activeTapTarget={activeTapTarget}
+                    recordingVoiceFor={recordingVoiceFor}
+                    typingContactId={typingContactId}
+                    onUninstallApp={handleVirtualUninstall}
+                    onInstallApp={handleVirtualInstall}
+                    onWhatsAppMessageSent={(id, name, text, isVoice) => {
+                      void triggerContactReply(id, name, text, isVoice);
+                    }}
+                  />
+                  <div className="flex items-center gap-2 text-xs text-slate-500 tabular-nums">
+                    <span>Virtual Android 15</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{virtualState.installedApps.length} installed apps</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{virtualUiTree.length} UI nodes</span>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <RealPhoneViewport
+                    deviceInfo={deviceInfo}
+                    screenshotUrl={screenshotUrl}
+                    uiNodes={uiNodes}
+                    showUiOverlay={showUiOverlay}
+                    isBusy={isBusy}
+                    connectionStatus={connectionStatus}
+                    activeAgentBanner={activeAgentBanner}
+                    onConnectWebUsb={handleConnectWebUsb}
+                    onConnectWireless={handleConnectWireless}
+                    onDisconnect={handleDisconnectReal}
+                    onRefreshScreen={() => {
+                      setIsBusy(true);
+                      refreshRealPhoneState().finally(() => setIsBusy(false));
+                    }}
+                    onManualTap={handleManualTapReal}
+                    onKeyEvent={handleKeyEventReal}
+                  />
+                  {deviceInfo && (
+                    <div className="flex items-center gap-2 text-xs text-slate-500 tabular-nums">
+                      <span>
+                        {deviceInfo.connectionType === 'webusb' ? 'USB ADB' : 'Wireless ADB'}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span>{installedPackages.length} 3rd-party apps</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{uiNodes.length} UI nodes</span>
+                    </div>
+                  )}
+                </>
               )}
             </div>
           </div>

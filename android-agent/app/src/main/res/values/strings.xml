@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Mobilis Agent</string>
+    <string name="accessibility_service_description">Allows Mobilis to observe on-screen UI elements and perform taps, text input, voice note gestures, and app actions on your behalf.</string>
+</resources>
