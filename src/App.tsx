@@ -5,6 +5,8 @@ import {
   Cpu,
   Eye,
   EyeOff,
+  HelpCircle,
+  LogOut,
   Mic,
   MicOff,
   RotateCcw,
@@ -16,6 +18,11 @@ import {
   Trash2,
   Zap,
 } from 'lucide-react';
+import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
+import { doc, getDoc } from 'firebase/firestore';
+import { auth, db, handleFirestoreError, OperationType } from './firebase';
+import type { UserAccountProfile } from './types/userProfile';
+import { LoginAndQuestionsGate } from './components/LoginAndQuestionsGate';
 import type {
   AgentStepResponse,
   ExecutionLogEntry,
@@ -87,6 +94,12 @@ function sleep(ms: number) {
 }
 
 export default function App() {
+  const [authReady, setAuthReady] = useState(false);
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [userProfile, setUserProfile] = useState<UserAccountProfile | null>(null);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [editingQuestions, setEditingQuestions] = useState(false);
+
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('studio');
   const [phoneMode, setPhoneMode] = useState<PhoneMode>('virtual');
 
@@ -154,6 +167,48 @@ export default function App() {
       if (screenshotUrl) URL.revokeObjectURL(screenshotUrl);
     };
   }, [screenshotUrl]);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setAuthUser(user);
+      setAuthReady(true);
+      if (!user) {
+        setUserProfile(null);
+        setEditingQuestions(false);
+      }
+    });
+    return unsubscribe;
+  }, []);
+
+  useEffect(() => {
+    if (!authReady || !authUser) return;
+    let cancelled = false;
+    const loadProfile = async () => {
+      setProfileLoading(true);
+      const docPath = `users/${authUser.uid}`;
+      try {
+        const snap = await getDoc(doc(db, 'users', authUser.uid));
+        if (cancelled) return;
+        if (snap.exists()) {
+          const data = snap.data() as UserAccountProfile;
+          setUserProfile(data);
+          setFastAutoExecute(data.safetyConfirmMode === 'destructive_only');
+        } else {
+          setUserProfile(null);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          handleFirestoreError(err, OperationType.GET, docPath);
+        }
+      } finally {
+        if (!cancelled) setProfileLoading(false);
+      }
+    };
+    void loadProfile();
+    return () => {
+      cancelled = true;
+    };
+  }, [authReady, authUser]);
 
   const virtualUiTree = useMemo(() => buildVirtualUiTree(virtualState), [virtualState]);
 
@@ -930,6 +985,32 @@ export default function App() {
     recognition.start();
   };
 
+  if (!authReady || (authUser && profileLoading)) {
+    return (
+      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+        <div className="rounded-2xl border border-slate-200 bg-white px-6 py-5 text-sm font-medium text-slate-700 shadow-sm">
+          Loading Mobilis Account...
+        </div>
+      </div>
+    );
+  }
+
+  if (!authUser || !userProfile?.onboardingCompleted || editingQuestions) {
+    return (
+      <LoginAndQuestionsGate
+        user={authUser}
+        existingProfile={userProfile}
+        isEditing={editingQuestions}
+        onCompleted={(saved) => {
+          setUserProfile(saved);
+          setFastAutoExecute(saved.safetyConfirmMode === 'destructive_only');
+          setEditingQuestions(false);
+        }}
+        onCancelEdit={() => setEditingQuestions(false)}
+      />
+    );
+  }
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
       {/* Top Bar: Clean 3-zone contract */}
@@ -968,14 +1049,31 @@ export default function App() {
             ))}
           </nav>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => setEditingQuestions(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+              title="Review or update Important Sawal"
+            >
+              <HelpCircle size={14} className="text-blue-600" />
+              <span className="hidden sm:inline">{userProfile.displayName} ·</span> Sawal
+            </button>
             <button
               type="button"
               onClick={() => downloadAndroidAgentZip()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-medium text-white hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+              className="hidden sm:inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
             >
               Download APK Project
               <ArrowUpRight size={14} />
+            </button>
+            <button
+              type="button"
+              onClick={() => signOut(auth)}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-2 text-xs font-medium text-slate-600 hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0"
+              title="Logout"
+            >
+              <LogOut size={14} />
             </button>
           </div>
         </div>

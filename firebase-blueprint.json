@@ -1,0 +1,99 @@
+{
+  "entities": {
+    "UserAccountProfile": {
+      "title": "UserAccountProfile",
+      "description": "Authenticated Mobilis user profile storing account identity and answers to Important Setup & Security Questions.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the account owner."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254,
+          "description": "Verified email address of the signed-in user."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "description": "User preferred display name or nickname."
+        },
+        "preferredLanguage": {
+          "type": "string",
+          "enum": ["roman_urdu", "english", "hinglish"],
+          "description": "Primary voice/command language."
+        },
+        "securityQuestion": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 120,
+          "description": "Selected security verification question."
+        },
+        "securityAnswer": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "User answer to the selected security verification question."
+        },
+        "favoriteContact": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Priority WhatsApp or call contact name."
+        },
+        "safetyConfirmMode": {
+          "type": "string",
+          "enum": ["always_ask", "destructive_only"],
+          "description": "Confirmation preference before running phone actions."
+        },
+        "primaryUseGoal": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "Main automation goal chosen during Important Questions onboarding."
+        },
+        "onboardingCompleted": {
+          "type": "boolean",
+          "description": "Whether the user completed the Important Questions step."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp."
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "preferredLanguage",
+        "securityQuestion",
+        "securityAnswer",
+        "favoriteContact",
+        "safetyConfirmMode",
+        "primaryUseGoal",
+        "onboardingCompleted",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccountProfile" },
+      "description": "Owner-only user profile and Important Questions answers."
+    }
+  }
+}

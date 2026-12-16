@@ -24,6 +24,7 @@ jobs:
           gradle-version: '8.9'
       - name: Generate Release Signing Keystore
         run: |
+          rm -f app/mobilis-release.jks
           keytool -genkeypair -v \
             -keystore app/mobilis-release.jks \
             -alias mobilis \
