@@ -192,13 +192,35 @@ export async function connectViaWebUsb(
   }
 
   onStatus?.('Select your Android phone in the browser USB popup...');
-  const device = await manager.requestDevice();
+  let device;
+  try {
+    device = await manager.requestDevice();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.toLowerCase().includes('permissions policy') || msg.toLowerCase().includes('disallowed')) {
+      throw new Error(
+        'USB is blocked inside this preview frame. Open the app in a full Chrome tab, or use Wireless Wi-Fi ADB / GitHub APK on your phone.'
+      );
+    }
+    throw err;
+  }
   if (!device) {
     throw new Error('No Android USB device selected.');
   }
 
   onStatus?.('Connecting to USB ADB daemon...');
-  const connection = await device.connect();
+  let connection;
+  try {
+    connection = await device.connect();
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.toLowerCase().includes('claim') || msg.toLowerCase().includes('access')) {
+      throw new Error(
+        'USB port is busy (another ADB/phone tool is using it). Run "adb kill-server" on your PC or use Wireless ADB.'
+      );
+    }
+    throw err;
+  }
 
   onStatus?.('Check your phone screen and tap "Allow USB debugging"...');
   const credentialStore = new AdbWebCredentialStore('MobilisAgent');
