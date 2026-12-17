@@ -1,28 +1,51 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeftRight,
   ArrowUpRight,
+  Camera,
   Check,
+  ChevronLeft,
   Cpu,
+  Download,
   Eye,
   EyeOff,
+  FileImage,
+  Grid3X3,
   HelpCircle,
+  Home,
+  Link2,
   LogOut,
+  MapPin,
+  Maximize2,
   Mic,
   MicOff,
+  Minimize2,
+  Plus,
+  Power,
   RotateCcw,
+  RotateCw,
   Send,
+  Settings,
   ShieldAlert,
   Smartphone,
   Square,
   Terminal,
   Trash2,
+  Volume1,
+  Volume2,
+  Wifi,
+  X,
   Zap,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
-import { doc, getDoc } from 'firebase/firestore';
+import { doc, onSnapshot } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType } from './firebase';
-import type { UserAccountProfile } from './types/userProfile';
+import { ADMIN_EMAIL, type UserAccountProfile } from './types/userProfile';
 import { LoginAndQuestionsGate } from './components/LoginAndQuestionsGate';
+import { BannedAccountScreen } from './components/BannedAccountScreen';
+import { AdminPanel } from './components/AdminPanel';
 import type {
   AgentStepResponse,
   ExecutionLogEntry,
@@ -32,6 +55,7 @@ import type {
   RealUiNode,
   VirtualDeviceState,
   VirtualInstalledApp,
+  VirtualLabConfig,
   VirtualPlanResponse,
 } from './types/agent';
 import {
@@ -41,8 +65,10 @@ import {
 } from './services/realPhoneBridge';
 import {
   buildVirtualUiTree,
+  GPS_LOCATION_PRESETS,
   INITIAL_VIRTUAL_DEVICE_STATE,
   PLAY_STORE_CATALOG,
+  VIRTUAL_DEVICE_PROFILES,
 } from './data/virtualDeviceState';
 import { downloadAndroidAgentZip } from './utils/kotlinProjectExporter';
 import { RealPhoneViewport } from './components/RealPhoneViewport';
@@ -50,8 +76,9 @@ import { VirtualPhoneViewport } from './components/VirtualPhoneViewport';
 import { AndroidSourcePanel } from './components/AndroidSourcePanel';
 import { DeviceBridgePanel } from './components/DeviceBridgePanel';
 import { ArchitecturePanel } from './components/ArchitecturePanel';
+import { AiChatAssistantPanel } from './components/AiChatAssistantPanel';
 
-type WorkspaceTab = 'studio' | 'bridge' | 'source' | 'architecture';
+type WorkspaceTab = 'studio' | 'ai_chat' | 'bridge' | 'source' | 'architecture' | 'admin';
 type PhoneMode = 'virtual' | 'real';
 
 interface PendingConfirmation {
@@ -65,27 +92,27 @@ const VIRTUAL_STORAGE_KEY = 'mobilis_virtual_device_v1';
 const PRESET_COMMANDS = [
   {
     label: 'WhatsApp Abdullah (Text)',
-    command: 'WhatsApp me Abdullah ko msg kro ke me 10 min me a raha hun',
+    command: 'Send a WhatsApp message to Abdullah saying I will be there in 10 minutes',
   },
   {
     label: 'WhatsApp Abdullah (Voice)',
-    command: 'WhatsApp me Abdullah ko 5 sec ka voice note bhejo ke meeting start ho rahi hai',
+    command: 'Send a 5 second voice note to Abdullah on WhatsApp saying the meeting is starting',
   },
   {
     label: 'Delete TikTok',
-    command: 'TikTok app ko foran delete kardo',
+    command: 'Delete the TikTok app immediately',
   },
   {
     label: 'Wi-Fi Off & Torch On',
-    command: 'Wi-Fi band kro aur flashlight on krdo',
+    command: 'Turn off Wi-Fi and turn on the flashlight',
   },
   {
     label: 'Call Ali',
-    command: 'Ali ko phone call milao',
+    command: 'Call Ali',
   },
   {
     label: 'Set Alarm',
-    command: 'Subah 06:00 AM ka alarm set kro Workout ke naam se',
+    command: 'Set an alarm for 06:00 AM labeled Workout',
   },
 ];
 
@@ -93,15 +120,76 @@ function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function getInitialLabConfig(): VirtualLabConfig {
+  const defaultProfile = VIRTUAL_DEVICE_PROFILES[0]; // iPhone 16 Pro (iOS 18.0)
+  const defaults: VirtualLabConfig = {
+    deviceId: defaultProfile.id,
+    os: defaultProfile.os,
+    osVersion: defaultProfile.osVersion,
+    deviceName: defaultProfile.deviceName,
+    zoomToFit: true,
+    zoomScale: 1,
+    fullScreen: false,
+    speed: 1,
+    orientation: 'portrait',
+    isLocked: false,
+    networkProfile: '5G / Wi-Fi',
+    gpsLocation: GPS_LOCATION_PRESETS[0],
+  };
+
+  if (typeof window === 'undefined') return defaults;
+  const rawHash = window.location.hash.replace(/^#/, '');
+  if (!rawHash || !rawHash.includes('os=')) return defaults;
+
+  const params = new URLSearchParams(rawHash);
+  const reqOs = params.get('os')?.toLowerCase();
+  const reqDevice = params.get('device')?.toLowerCase();
+  const reqVer = params.get('os_version');
+
+  const matched =
+    VIRTUAL_DEVICE_PROFILES.find(
+      (p) => reqDevice && p.deviceName.toLowerCase() === reqDevice
+    ) ||
+    VIRTUAL_DEVICE_PROFILES.find(
+      (p) =>
+        reqOs &&
+        p.os === reqOs &&
+        (!reqVer || p.osVersion === reqVer)
+    ) ||
+    VIRTUAL_DEVICE_PROFILES.find((p) => reqOs && p.os === reqOs) ||
+    defaultProfile;
+
+  const rawSpeed = Number(params.get('speed') || '1');
+  const speed: 0.5 | 1 | 2 = rawSpeed === 0.5 ? 0.5 : rawSpeed === 2 ? 2 : 1;
+
+  return {
+    deviceId: matched.id,
+    os: matched.os,
+    osVersion: matched.osVersion,
+    deviceName: matched.deviceName,
+    zoomToFit: params.get('zoom_to_fit') !== 'false',
+    zoomScale: 1,
+    fullScreen: params.get('full_screen') === 'true',
+    speed,
+    orientation: params.get('orientation') === 'landscape' ? 'landscape' : 'portrait',
+    isLocked: false,
+    networkProfile: '5G / Wi-Fi',
+    gpsLocation: GPS_LOCATION_PRESETS[0],
+  };
+}
+
 export default function App() {
   const [authReady, setAuthReady] = useState(false);
   const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authTick, setAuthTick] = useState(0);
   const [userProfile, setUserProfile] = useState<UserAccountProfile | null>(null);
   const [profileLoading, setProfileLoading] = useState(false);
   const [editingQuestions, setEditingQuestions] = useState(false);
+  const [authDisabledBan, setAuthDisabledBan] = useState(false);
 
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('studio');
   const [phoneMode, setPhoneMode] = useState<PhoneMode>('virtual');
+  const appliedModeForUidRef = useRef<string | null>(null);
 
   // Real Phone ADB State
   const controllerRef = useRef<RealPhoneController | null>(null);
@@ -129,7 +217,16 @@ export default function App() {
   } | null>(null);
   const [recordingVoiceFor, setRecordingVoiceFor] = useState<string | null>(null);
   const [typingContactId, setTypingContactId] = useState<string | null>(null);
+  const [labConfig, setLabConfig] = useState<VirtualLabConfig>(() => getInitialLabConfig());
+  const [copiedLabLink, setCopiedLabLink] = useState(false);
+  const [showDevTools, setShowDevTools] = useState(true);
+  const [devToolsTab, setDevToolsTab] = useState<'console' | 'ui'>('console');
+  const [showDevicePicker, setShowDevicePicker] = useState(false);
+  const [sidebarToolPanel, setSidebarToolPanel] = useState<'none' | 'location' | 'network'>('none');
+  const [compareDeviceId, setCompareDeviceId] = useState<string | null>(null);
+  const [isRecordingSession, setIsRecordingSession] = useState(false);
   const virtualStateRef = useRef<VirtualDeviceState>(virtualState);
+  const labSpeedRef = useRef<number>(labConfig.speed);
 
   // Shared Console State
   const [commandInput, setCommandInput] = useState('');
@@ -144,6 +241,54 @@ export default function App() {
   const [logs, setLogs] = useState<ExecutionLogEntry[]>([]);
   const [isListening, setIsListening] = useState(false);
   const recognitionRef = useRef<{ stop: () => void } | null>(null);
+
+  const activeDeviceProfile = useMemo(
+    () =>
+      VIRTUAL_DEVICE_PROFILES.find((p) => p.id === labConfig.deviceId) ||
+      VIRTUAL_DEVICE_PROFILES[0],
+    [labConfig.deviceId]
+  );
+
+  const compareDeviceProfile = useMemo(
+    () =>
+      compareDeviceId
+        ? VIRTUAL_DEVICE_PROFILES.find((p) => p.id === compareDeviceId) || null
+        : null,
+    [compareDeviceId]
+  );
+
+  useEffect(() => {
+    labSpeedRef.current = labConfig.speed;
+  }, [labConfig.speed]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || phoneMode !== 'virtual') return;
+    const params = new URLSearchParams();
+    params.set('os', activeDeviceProfile.os);
+    params.set('os_version', activeDeviceProfile.osVersion);
+    params.set('device', activeDeviceProfile.deviceName);
+    params.set('zoom_to_fit', String(labConfig.zoomToFit));
+    params.set('full_screen', String(labConfig.fullScreen));
+    params.set('speed', String(labConfig.speed));
+    if (labConfig.orientation === 'landscape') {
+      params.set('orientation', 'landscape');
+    }
+    const nextHash = `#${params.toString()}`;
+    if (window.location.hash !== nextHash) {
+      window.history.replaceState(null, '', nextHash);
+    }
+  }, [activeDeviceProfile, labConfig, phoneMode]);
+
+  useEffect(() => {
+    if (!labConfig.fullScreen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setLabConfig((prev) => ({ ...prev, fullScreen: false }));
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [labConfig.fullScreen]);
 
   useEffect(() => {
     virtualStateRef.current = virtualState;
@@ -172,43 +317,70 @@ export default function App() {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       setAuthUser(user);
       setAuthReady(true);
+      setAuthDisabledBan(false);
       if (!user) {
         setUserProfile(null);
         setEditingQuestions(false);
+        appliedModeForUidRef.current = null;
       }
     });
     return unsubscribe;
   }, []);
 
+  const currentAuthUser = auth.currentUser ?? authUser;
+  const emailVerifiedNow = Boolean(currentAuthUser?.emailVerified);
+  const isAdminUser = Boolean(
+    currentAuthUser &&
+      currentAuthUser.email === ADMIN_EMAIL &&
+      currentAuthUser.emailVerified
+  );
+
   useEffect(() => {
-    if (!authReady || !authUser) return;
-    let cancelled = false;
-    const loadProfile = async () => {
-      setProfileLoading(true);
-      const docPath = `users/${authUser.uid}`;
-      try {
-        const snap = await getDoc(doc(db, 'users', authUser.uid));
-        if (cancelled) return;
+    if (!authReady || !currentAuthUser) return;
+    const checkDisabled = () => {
+      currentAuthUser.reload().catch((err: { code?: string }) => {
+        if (err?.code === 'auth/user-disabled') {
+          setAuthDisabledBan(true);
+        }
+      });
+    };
+    checkDisabled();
+    window.addEventListener('focus', checkDisabled);
+    return () => window.removeEventListener('focus', checkDisabled);
+  }, [authReady, currentAuthUser]);
+
+  useEffect(() => {
+    if (!authReady || !currentAuthUser) return;
+    setProfileLoading(true);
+    const docPath = `users/${currentAuthUser.uid}`;
+    const unsubscribe = onSnapshot(
+      doc(db, 'users', currentAuthUser.uid),
+      (snap) => {
         if (snap.exists()) {
           const data = snap.data() as UserAccountProfile;
           setUserProfile(data);
           setFastAutoExecute(data.safetyConfirmMode === 'destructive_only');
+          if (data.appUseMode && appliedModeForUidRef.current !== currentAuthUser.uid) {
+            appliedModeForUidRef.current = currentAuthUser.uid;
+            setActiveTab(data.appUseMode === 'ai_chat' ? 'ai_chat' : 'studio');
+          }
+          if (data.isBanned && 'Notification' in window && Notification.permission === 'granted') {
+            new Notification('Account Banned', {
+              body: data.banReason || 'Your account has been banned by an administrator.',
+            });
+          }
         } else {
           setUserProfile(null);
         }
-      } catch (err) {
-        if (!cancelled) {
-          handleFirestoreError(err, OperationType.GET, docPath);
-        }
-      } finally {
-        if (!cancelled) setProfileLoading(false);
+        setProfileLoading(false);
+      },
+      (err) => {
+        setProfileLoading(false);
+        handleFirestoreError(err, OperationType.GET, docPath);
       }
-    };
-    void loadProfile();
-    return () => {
-      cancelled = true;
-    };
-  }, [authReady, authUser]);
+    );
+    return unsubscribe;
+  }, [authReady, currentAuthUser, authTick]);
 
   const virtualUiTree = useMemo(() => buildVirtualUiTree(virtualState), [virtualState]);
 
@@ -473,7 +645,37 @@ export default function App() {
     }
   };
 
+  const selectVirtualDevice = (deviceId: string) => {
+    const found = VIRTUAL_DEVICE_PROFILES.find((p) => p.id === deviceId);
+    if (!found) return;
+    setLabConfig((prev) => ({
+      ...prev,
+      deviceId: found.id,
+      os: found.os,
+      osVersion: found.osVersion,
+      deviceName: found.deviceName,
+      isLocked: false,
+    }));
+  };
+
+  const selectVirtualOs = (os: 'ios' | 'android') => {
+    const firstForOs = VIRTUAL_DEVICE_PROFILES.find((p) => p.os === os);
+    if (firstForOs) selectVirtualDevice(firstForOs.id);
+  };
+
+  const handleCopyLabLink = () => {
+    if (typeof window === 'undefined') return;
+    navigator.clipboard?.writeText(window.location.href).catch(() => {});
+    setCopiedLabLink(true);
+    setTimeout(() => setCopiedLabLink(false), 1800);
+  };
+
+  const labWait = (ms: number) => sleep(Math.max(80, Math.round(ms / labSpeedRef.current)));
+
   const executeVirtualSequence = async (command: string, actions: PlannedVirtualAction[]) => {
+    if (labConfig.isLocked) {
+      setLabConfig((prev) => ({ ...prev, isLocked: false }));
+    }
     for (const action of actions) {
       if (stopLoopRef.current) break;
 
@@ -507,10 +709,14 @@ export default function App() {
         const pkg = String(args.packageName || '').toLowerCase();
         const name = String(args.appName || '').toLowerCase();
         setActiveTapTarget({ x: 35, y: 40, label: String(args.appName || pkg) });
-        await sleep(250);
+        await labWait(250);
         setVirtualState((prev) => {
           const found = prev.installedApps.find(
-            (a) => a.packageName.toLowerCase() === pkg || a.name.toLowerCase().includes(name)
+            (a) =>
+              a.packageName.toLowerCase() === pkg ||
+              a.name.toLowerCase().includes(name) ||
+              (name.includes('safari') && a.id === 'chrome') ||
+              (name.includes('app store') && a.id === 'play_store')
           );
           if (!found) return { ...prev, lastToast: `${args.appName || pkg} is not installed` };
           const map: Record<string, VirtualDeviceState['currentScreen']> = {
@@ -531,7 +737,7 @@ export default function App() {
         });
       } else if (toolName === 'send_whatsapp_message') {
         const contactQuery = String(args.contactName || '').trim().toLowerCase();
-        const messageText = String(args.messageText || 'Assalam o Alaikum');
+        const messageText = String(args.messageText || 'Hello');
         const isVoice = Boolean(args.isVoiceNote);
         const duration = Number(args.voiceDurationSec || 5);
 
@@ -541,7 +747,7 @@ export default function App() {
           activeChatContactId: null,
         }));
         setActiveTapTarget({ x: 45, y: 26, label: String(args.contactName || 'Contact') });
-        await sleep(300);
+        await labWait(300);
 
         let resolvedId = '';
         let resolvedName = String(args.contactName || 'Abdullah');
@@ -579,15 +785,15 @@ export default function App() {
           };
         });
 
-        await sleep(280);
+        await labWait(280);
         if (isVoice) {
           setActiveTapTarget({ x: 88, y: 89, label: 'Voice Note' });
           setRecordingVoiceFor(resolvedName);
-          await sleep(900);
+          await labWait(900);
           setRecordingVoiceFor(null);
         } else {
           setActiveTapTarget({ x: 45, y: 89, label: 'Send Text' });
-          await sleep(260);
+          await labWait(260);
         }
 
         const nowTime = new Date().toLocaleTimeString([], {
@@ -627,7 +833,7 @@ export default function App() {
         const name = String(args.appName || '').toLowerCase();
         setVirtualState((prev) => ({ ...prev, currentScreen: 'app_manager' }));
         setActiveTapTarget({ x: 82, y: 38, label: `Delete ${args.appName}` });
-        await sleep(340);
+        await labWait(340);
         setVirtualState((prev) => {
           const target = prev.installedApps.find(
             (a) => a.packageName.toLowerCase() === pkg || a.name.toLowerCase().includes(name)
@@ -646,7 +852,7 @@ export default function App() {
         const pkg = String(args.packageName || '').toLowerCase();
         const name = String(args.appName || '').toLowerCase();
         setVirtualState((prev) => ({ ...prev, currentScreen: 'play_store' }));
-        await sleep(300);
+        await labWait(300);
         const found = PLAY_STORE_CATALOG.find(
           (a) => a.packageName.toLowerCase() === pkg || a.name.toLowerCase().includes(name)
         );
@@ -667,7 +873,7 @@ export default function App() {
           }
           return { ...prev, settings: next, lastToast: action.humanLabel };
         });
-        await sleep(220);
+        await labWait(220);
       } else if (toolName === 'make_phone_call') {
         const q = String(args.contactName || '').toLowerCase();
         setVirtualState((prev) => {
@@ -680,7 +886,7 @@ export default function App() {
             callActive: true,
           };
         });
-        await sleep(250);
+        await labWait(250);
       } else if (toolName === 'open_url') {
         setVirtualState((prev) => ({
           ...prev,
@@ -748,7 +954,7 @@ export default function App() {
       appendLog({
         command: cmd,
         phase: 'observe',
-        title: 'Observed Virtual Android State',
+        title: `Observed ${activeDeviceProfile.deviceName} State`,
         detail: `Screen: ${virtualState.currentScreen} · ${virtualUiTree.length} UI nodes · ${virtualState.installedApps.length} apps`,
       });
 
@@ -985,7 +1191,7 @@ export default function App() {
     recognition.start();
   };
 
-  if (!authReady || (authUser && profileLoading)) {
+  if (!authReady || (currentAuthUser && profileLoading)) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
         <div className="rounded-2xl border border-slate-200 bg-white px-6 py-5 text-sm font-medium text-slate-700 shadow-sm">
@@ -995,15 +1201,39 @@ export default function App() {
     );
   }
 
-  if (!authUser || !userProfile?.onboardingCompleted || editingQuestions) {
+  if (currentAuthUser && (authDisabledBan || userProfile?.isBanned)) {
+    return (
+      <BannedAccountScreen
+        email={currentAuthUser.email || ''}
+        banReason={
+          userProfile?.banReason ||
+          (authDisabledBan
+            ? 'An administrator has disabled or banned your Firebase account.'
+            : undefined)
+        }
+      />
+    );
+  }
+
+  if (
+    !currentAuthUser ||
+    !userProfile?.onboardingCompleted ||
+    !userProfile?.appUseMode ||
+    editingQuestions
+  ) {
     return (
       <LoginAndQuestionsGate
-        user={authUser}
+        user={currentAuthUser}
         existingProfile={userProfile}
         isEditing={editingQuestions}
+        onAuthRefresh={() => setAuthTick((t) => t + 1)}
         onCompleted={(saved) => {
           setUserProfile(saved);
           setFastAutoExecute(saved.safetyConfirmMode === 'destructive_only');
+          if (saved.appUseMode) {
+            appliedModeForUidRef.current = saved.uid;
+            setActiveTab(saved.appUseMode === 'ai_chat' ? 'ai_chat' : 'studio');
+          }
           setEditingQuestions(false);
         }}
         onCancelEdit={() => setEditingQuestions(false)}
@@ -1020,7 +1250,7 @@ export default function App() {
             href="#top"
             onClick={(e) => {
               e.preventDefault();
-              setActiveTab('studio');
+              setActiveTab(userProfile.appUseMode === 'ai_chat' ? 'ai_chat' : 'studio');
             }}
             className="font-display text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
           >
@@ -1030,9 +1260,11 @@ export default function App() {
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-600">
             {[
               { id: 'studio', label: 'Control Studio' },
+              { id: 'ai_chat', label: 'AI Chat & Voice' },
               { id: 'bridge', label: 'Device Bridge' },
               { id: 'source', label: 'Android APK Project' },
               { id: 'architecture', label: 'Architecture' },
+              ...(isAdminUser ? [{ id: 'admin', label: 'Admin Ban Panel' }] : []),
             ].map((item) => (
               <button
                 key={item.id}
@@ -1054,10 +1286,10 @@ export default function App() {
               type="button"
               onClick={() => setEditingQuestions(true)}
               className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
-              title="Review or update Important Sawal"
+              title="Review or update Important Questions"
             >
               <HelpCircle size={14} className="text-blue-600" />
-              <span className="hidden sm:inline">{userProfile.displayName} ·</span> Sawal
+              <span className="hidden sm:inline">{userProfile.displayName} ·</span> Questions
             </button>
             <button
               type="button"
@@ -1081,9 +1313,11 @@ export default function App() {
         <div className="flex md:hidden border-t border-slate-100 px-4 py-2 gap-2 overflow-x-auto">
           {[
             { id: 'studio', label: 'Studio' },
+            { id: 'ai_chat', label: 'AI Chat' },
             { id: 'bridge', label: 'Bridge' },
             { id: 'source', label: 'APK Project' },
             { id: 'architecture', label: 'Architecture' },
+            ...(isAdminUser ? [{ id: 'admin', label: 'Admin Ban' }] : []),
           ].map((item) => (
             <button
               key={item.id}
@@ -1100,341 +1334,940 @@ export default function App() {
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 px-4 sm:px-6 py-6 sm:py-8">
+      <main className={activeTab === 'studio' || activeTab === 'ai_chat' ? 'flex-1 flex flex-col min-h-0' : 'flex-1 px-4 sm:px-6 py-6 sm:py-8'}>
         {activeTab === 'studio' && (
-          <div className="mx-auto max-w-7xl grid grid-cols-1 gap-8 lg:grid-cols-12 items-start">
-            {/* Left Workspace */}
-            <div className="lg:col-span-7 space-y-6">
-              <div>
-                <h1 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-slate-900 text-balance">
-                  Autonomous Mobile Control Agent
-                </h1>
-                <p className="mt-1.5 text-sm text-slate-600 max-w-2xl leading-relaxed">
-                  Switch seamlessly between <strong>Virtual Mobile</strong> (instant interactive
-                  Android 15 testing) and <strong>Real Phone</strong> (USB / Wireless ADB control on
-                  your physical device).
-                </p>
-              </div>
-
-              {/* Controls Toolbar */}
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3">
-                <div className="flex items-center gap-2 bg-slate-100 p-1 rounded-lg">
+          <div
+            className={
+              labConfig.fullScreen
+                ? 'fixed inset-0 z-50 flex flex-col bg-[#D8DCE2]'
+                : 'flex-1 flex flex-col min-h-[calc(100vh-64px)] bg-[#D8DCE2]'
+            }
+          >
+            {/* BrowserStack App Live Top Action Toolbar */}
+            <div className="relative z-30 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 sm:px-4 py-2">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+                {/* Virtual vs Real Phone mode */}
+                <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-100 p-0.5">
                   <button
                     type="button"
-                    onClick={() => setFastAutoExecute(true)}
-                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                      fastAutoExecute
+                    onClick={() => setPhoneMode('virtual')}
+                    className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 ${
+                      phoneMode === 'virtual'
                         ? 'bg-white text-slate-900 shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    <Zap size={13} className="text-blue-600" />
-                    Fast Auto-Execute
+                    <Cpu size={13} />
+                    Virtual Lab
                   </button>
                   <button
                     type="button"
-                    onClick={() => setFastAutoExecute(false)}
-                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                      !fastAutoExecute
-                        ? 'bg-white text-slate-900 shadow-xs'
+                    onClick={() => setPhoneMode('real')}
+                    className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 ${
+                      phoneMode === 'real'
+                        ? 'bg-blue-600 text-white shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
-                    <ShieldAlert size={13} className="text-amber-600" />
-                    Confirm Sensitive
+                    <Smartphone size={13} />
+                    Real Phone {deviceInfo ? '(Connected)' : '(ADB)'}
                   </button>
                 </div>
 
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setShowUiOverlay((v) => !v)}
-                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                      showUiOverlay
-                        ? 'border-blue-600 bg-blue-50 text-blue-700'
-                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
-                    }`}
-                  >
-                    {showUiOverlay ? <Eye size={13} /> : <EyeOff size={13} />}
-                    UI Tree Overlay
-                  </button>
+                {phoneMode === 'virtual' && (
+                  <>
+                    {/* Switch Device */}
+                    <div className="relative">
+                      <button
+                        type="button"
+                        onClick={() => setShowDevicePicker((v) => !v)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                      >
+                        <ArrowLeftRight size={13} className="text-blue-600" />
+                        Switch Device: {activeDeviceProfile.deviceName}
+                      </button>
+                      {showDevicePicker && (
+                        <div className="absolute left-0 top-full mt-1.5 z-40 w-72 rounded-xl border border-slate-200 bg-white p-2 shadow-xl space-y-1">
+                          <div className="px-2 py-1 text-[11px] font-semibold text-slate-500">
+                            Select Virtual Device (Unlimited)
+                          </div>
+                          {VIRTUAL_DEVICE_PROFILES.map((profile) => (
+                            <button
+                              key={profile.id}
+                              type="button"
+                              onClick={() => {
+                                selectVirtualDevice(profile.id);
+                                setShowDevicePicker(false);
+                              }}
+                              className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs transition-colors ${
+                                activeDeviceProfile.id === profile.id
+                                  ? 'bg-blue-50 text-blue-800 font-semibold'
+                                  : 'text-slate-700 hover:bg-slate-50'
+                              }`}
+                            >
+                              <span>{profile.deviceName}</span>
+                              <span className="text-[11px] text-slate-500">
+                                {profile.os === 'ios' ? 'iOS' : 'Android'} {profile.osVersion}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
 
-                  {phoneMode === 'virtual' && (
+                    {/* Zoom Controls */}
+                    <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setLabConfig((p) => ({
+                            ...p,
+                            zoomToFit: false,
+                            zoomScale: Math.max(0.75, Number((p.zoomScale - 0.1).toFixed(2))),
+                          }))
+                        }
+                        className="px-2 py-1.5 text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+                        title="Zoom Out"
+                      >
+                        <ZoomOut size={13} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setLabConfig((p) => ({ ...p, zoomToFit: true, zoomScale: 1 }))
+                        }
+                        className={`border-x border-slate-200 px-2.5 py-1 text-[11px] font-medium whitespace-nowrap ${
+                          labConfig.zoomToFit ? 'bg-blue-50 text-blue-700' : 'text-slate-700'
+                        }`}
+                        title="Zoom to Fit"
+                      >
+                        {labConfig.zoomToFit ? 'Fit' : `${Math.round(labConfig.zoomScale * 100)}%`}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setLabConfig((p) => ({
+                            ...p,
+                            zoomToFit: false,
+                            zoomScale: Math.min(1.25, Number((p.zoomScale + 0.1).toFixed(2))),
+                          }))
+                        }
+                        className="px-2 py-1.5 text-slate-600 hover:bg-slate-50 hover:text-slate-900"
+                        title="Zoom In"
+                      >
+                        <ZoomIn size={13} />
+                      </button>
+                    </div>
+
+                    {/* Speed Controls */}
+                    <div className="inline-flex items-center rounded-lg border border-slate-200 bg-slate-50 p-0.5">
+                      {([0.5, 1, 2] as const).map((spd) => (
+                        <button
+                          key={spd}
+                          type="button"
+                          onClick={() => setLabConfig((p) => ({ ...p, speed: spd }))}
+                          className={`rounded-md px-2 py-1 text-[11px] font-mono tabular-nums ${
+                            labConfig.speed === spd
+                              ? 'bg-slate-900 text-white'
+                              : 'text-slate-600 hover:text-slate-900'
+                          }`}
+                          title={`Execution speed ${spd}x`}
+                        >
+                          {spd}x
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Record Session */}
                     <button
                       type="button"
                       onClick={() => {
-                        setVirtualState(INITIAL_VIRTUAL_DEVICE_STATE);
-                        setAgentReply('Virtual mobile reset to factory defaults.');
+                        setIsRecordingSession((r) => !r);
+                        setVirtualState((p) => ({
+                          ...p,
+                          lastToast: !isRecordingSession
+                            ? 'Session recording started'
+                            : 'Session recording saved to DevTools trace',
+                        }));
                       }}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 ${
+                        isRecordingSession
+                          ? 'border-red-300 bg-red-50 text-red-700'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
                     >
-                      <RotateCcw size={13} />
-                      Reset Virtual
+                      <span
+                        className={`h-2 w-2 rounded-full ${
+                          isRecordingSession ? 'bg-red-600' : 'bg-slate-400'
+                        }`}
+                      />
+                      {isRecordingSession ? 'Recording' : 'Record'}
                     </button>
-                  )}
-
-                  {isRunningAgent && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        stopLoopRef.current = true;
-                      }}
-                      className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-red-700"
-                    >
-                      <Square size={12} />
-                      Stop
-                    </button>
-                  )}
-                </div>
+                  </>
+                )}
               </div>
 
-              {/* Command Input */}
-              <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-4">
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    handleRunCommand();
-                  }}
-                  className="flex items-center gap-2"
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="hidden xl:inline text-xs font-medium text-emerald-700 whitespace-nowrap">
+                  Unlimited Session · No Time Limit
+                </span>
+
+                {phoneMode === 'virtual' && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (compareDeviceId) {
+                          setCompareDeviceId(null);
+                        } else {
+                          const other =
+                            VIRTUAL_DEVICE_PROFILES.find((p) => p.os !== activeDeviceProfile.os) ||
+                            VIRTUAL_DEVICE_PROFILES[2];
+                          setCompareDeviceId(other.id);
+                        }
+                      }}
+                      className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 ${
+                        compareDeviceId
+                          ? 'border-blue-600 bg-blue-50 text-blue-700'
+                          : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                      }`}
+                    >
+                      <Plus size={13} />
+                      {compareDeviceId ? 'Single View' : 'Compare 2 Devices'}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleCopyLabLink}
+                      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
+                      title="Copy device lab URL"
+                    >
+                      <Link2 size={13} />
+                      {copiedLabLink ? 'Copied' : 'Copy Link'}
+                    </button>
+                  </>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setShowDevTools((v) => !v)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 ${
+                    showDevTools
+                      ? 'border-slate-900 bg-slate-900 text-white'
+                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                  }`}
                 >
+                  <Terminal size={13} />
+                  DevTools
+                </button>
+
+                {phoneMode === 'virtual' && (
                   <button
                     type="button"
-                    onClick={toggleVoiceInput}
-                    className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-lg border transition-colors ${
-                      isListening
-                        ? 'border-red-600 bg-red-600 text-white'
-                        : 'border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100'
-                    }`}
-                    title={isListening ? 'Stop voice input' : 'Speak command'}
+                    onClick={() => setLabConfig((p) => ({ ...p, fullScreen: !p.fullScreen }))}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 whitespace-nowrap shrink-0"
                   >
-                    {isListening ? <MicOff size={18} /> : <Mic size={18} />}
+                    {labConfig.fullScreen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+                    {labConfig.fullScreen ? 'Exit Full Screen' : 'Full Screen'}
                   </button>
-                  <input
-                    type="text"
-                    value={commandInput}
-                    onChange={(e) => setCommandInput(e.target.value)}
-                    placeholder='e.g. "WhatsApp me Abdullah ko msg kro" or "TikTok delete kardo"'
-                    className="h-11 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none"
-                  />
-                  <button
-                    type="submit"
-                    disabled={isRunningAgent || !commandInput.trim()}
-                    className="inline-flex h-11 items-center gap-2 rounded-lg bg-blue-600 px-5 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50 transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <Send size={15} />
-                    {isRunningAgent ? 'Running...' : 'Run'}
-                  </button>
-                </form>
-
-                {/* Quick Presets */}
-                <div className="space-y-2">
-                  <div className="text-xs font-medium text-slate-500">One-Tap Commands</div>
-                  <div className="flex flex-wrap gap-2">
-                    {PRESET_COMMANDS.map((preset) => (
-                      <button
-                        key={preset.label}
-                        type="button"
-                        disabled={isRunningAgent}
-                        onClick={() => handleRunCommand(preset.command)}
-                        className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-medium text-slate-700 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-800 disabled:opacity-50 transition-colors whitespace-nowrap"
-                      >
-                        {preset.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {errorMessage && (
-                  <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800">
-                    {errorMessage}
-                  </div>
-                )}
-
-                {pendingConfirmation && (
-                  <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 space-y-3">
-                    <div>
-                      <div className="text-xs font-semibold text-amber-900">
-                        Confirm Action ({phoneMode === 'real' ? 'Real Phone' : 'Virtual Mobile'})
-                      </div>
-                      <p className="mt-1 text-xs text-amber-800">{pendingConfirmation.label}</p>
-                      <div className="mt-1.5 rounded bg-slate-950 px-2.5 py-1 font-mono text-[11px] text-slate-200">
-                        {pendingConfirmation.adbCommand}
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => pendingConfirmation.resolve(true)}
-                        className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-slate-800"
-                      >
-                        <Check size={13} />
-                        Approve & Execute
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => pendingConfirmation.resolve(false)}
-                        className="rounded-lg border border-amber-300 bg-white px-3.5 py-1.5 text-xs font-medium text-amber-900 hover:bg-amber-100"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {agentReply && (
-                  <div className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-800">
-                    {agentReply}
-                  </div>
                 )}
               </div>
+            </div>
 
-              {/* Execution Trace */}
-              <div className="rounded-xl border border-slate-200 bg-white overflow-hidden">
-                <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3">
-                  <div className="flex items-center gap-2">
-                    <Terminal size={15} className="text-slate-500" />
-                    <h2 className="font-display text-sm font-semibold text-slate-900">
-                      Execution Trace & ADB Primitives
-                    </h2>
-                  </div>
-                  {logs.length > 0 && (
+            {/* 3-Pane BrowserStack App Live Body */}
+            <div className="flex-1 flex flex-col lg:flex-row min-h-0 overflow-hidden">
+              {/* Left Vertical Action Sidebar */}
+              {phoneMode === 'virtual' && (
+                <aside className="w-full lg:w-[208px] shrink-0 border-b lg:border-b-0 lg:border-r border-slate-200 bg-white flex lg:flex-col justify-between overflow-x-auto lg:overflow-y-auto thin-scrollbar">
+                  <div className="flex lg:flex-col p-2 gap-1">
                     <button
                       type="button"
-                      onClick={() => setLogs([])}
-                      className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-800"
+                      onClick={() => {
+                        setLabConfig((p) => ({ ...p, isLocked: false }));
+                        setVirtualState((p) => ({
+                          ...p,
+                          currentScreen: 'home',
+                          activeChatContactId: null,
+                        }));
+                      }}
+                      className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
                     >
-                      <Trash2 size={12} />
-                      Clear
+                      <Home size={15} className="text-blue-600 shrink-0" />
+                      Show Home Screen
                     </button>
-                  )}
-                </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setVirtualState((p) => ({ ...p, currentScreen: 'app_drawer' }))
+                      }
+                      className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
+                    >
+                      <Grid3X3 size={15} className="text-blue-600 shrink-0" />
+                      View Open Apps
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setVirtualState((p) => ({ ...p, currentScreen: 'play_store' }))
+                      }
+                      className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
+                    >
+                      <Download size={15} className="text-blue-600 shrink-0" />
+                      Install New App
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowUiOverlay(true);
+                        setVirtualState((p) => ({
+                          ...p,
+                          lastToast: `Screenshot captured (${activeDeviceProfile.deviceName})`,
+                        }));
+                      }}
+                      className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
+                    >
+                      <Camera size={15} className="text-blue-600 shrink-0" />
+                      Capture Screenshot
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setVirtualState((p) => ({ ...p, currentScreen: 'app_manager' }))
+                      }
+                      className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
+                    >
+                      <Trash2 size={15} className="text-blue-600 shrink-0" />
+                      Kill / Uninstall
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setVirtualState((p) => ({ ...p, currentScreen: 'settings' }))
+                      }
+                      className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
+                    >
+                      <Settings size={15} className="text-blue-600 shrink-0" />
+                      Device Settings
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setLabConfig((p) => ({
+                          ...p,
+                          orientation: p.orientation === 'portrait' ? 'landscape' : 'portrait',
+                        }))
+                      }
+                      className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
+                    >
+                      <RotateCw size={15} className="text-blue-600 shrink-0" />
+                      Rotate Device
+                    </button>
 
-                {logs.length === 0 ? (
-                  <div className="px-4 py-8 text-center text-xs text-slate-500">
-                    Run any voice or text command above on either Virtual Mobile or your connected
-                    Real Phone.
+                    {/* Change Location */}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSidebarToolPanel((p) => (p === 'location' ? 'none' : 'location'))
+                      }
+                      className={`flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium whitespace-nowrap shrink-0 ${
+                        sidebarToolPanel === 'location'
+                          ? 'bg-blue-50 text-blue-700'
+                          : 'text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      <MapPin size={15} className="text-blue-600 shrink-0" />
+                      Change Location
+                    </button>
+                    {sidebarToolPanel === 'location' && (
+                      <div className="hidden lg:block rounded-lg border border-slate-200 bg-slate-50 p-2 space-y-1">
+                        {GPS_LOCATION_PRESETS.map((loc) => (
+                          <button
+                            key={loc}
+                            type="button"
+                            onClick={() => {
+                              setLabConfig((p) => ({ ...p, gpsLocation: loc }));
+                              setVirtualState((p) => ({ ...p, lastToast: `GPS: ${loc.split(' (')[0]}` }));
+                              setSidebarToolPanel('none');
+                            }}
+                            className={`block w-full truncate rounded px-2 py-1 text-left text-[11px] ${
+                              labConfig.gpsLocation === loc
+                                ? 'bg-blue-600 text-white'
+                                : 'text-slate-700 hover:bg-slate-200'
+                            }`}
+                          >
+                            {loc.split(' (')[0]}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Throttle Network */}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setSidebarToolPanel((p) => (p === 'network' ? 'none' : 'network'))
+                      }
+                      className={`flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium whitespace-nowrap shrink-0 ${
+                        sidebarToolPanel === 'network'
+                          ? 'bg-blue-50 text-blue-700'
+                          : 'text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      <Wifi size={15} className="text-blue-600 shrink-0" />
+                      Throttle Network
+                    </button>
+                    {sidebarToolPanel === 'network' && (
+                      <div className="hidden lg:block rounded-lg border border-slate-200 bg-slate-50 p-2 space-y-1">
+                        {(['5G / Wi-Fi', '4G LTE', 'Slow 3G', 'Offline'] as const).map((net) => (
+                          <button
+                            key={net}
+                            type="button"
+                            onClick={() => {
+                              setLabConfig((p) => ({ ...p, networkProfile: net }));
+                              setVirtualState((p) => ({
+                                ...p,
+                                settings: {
+                                  ...p.settings,
+                                  wifi: net === '5G / Wi-Fi',
+                                  mobileData: net !== 'Offline',
+                                  airplaneMode: net === 'Offline',
+                                },
+                                lastToast: `Network: ${net}`,
+                              }));
+                              setSidebarToolPanel('none');
+                            }}
+                            className={`block w-full rounded px-2 py-1 text-left text-[11px] ${
+                              labConfig.networkProfile === net
+                                ? 'bg-blue-600 text-white'
+                                : 'text-slate-700 hover:bg-slate-200'
+                            }`}
+                          >
+                            {net}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setVirtualState((p) => ({
+                          ...p,
+                          currentScreen: 'camera',
+                          lastToast: 'Opened Camera & Media',
+                        }))
+                      }
+                      className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
+                    >
+                      <FileImage size={15} className="text-blue-600 shrink-0" />
+                      Files & Media
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setLabConfig((p) => ({ ...p, isLocked: !p.isLocked }))}
+                      className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
+                    >
+                      <Power size={15} className="text-slate-600 shrink-0" />
+                      {labConfig.isLocked ? 'Wake / Unlock' : 'Lock Screen'}
+                    </button>
+                  </div>
+
+                  <div className="hidden lg:block border-t border-slate-200 p-3 text-[11px] text-slate-500 space-y-1">
+                    <div className="font-semibold text-slate-800 truncate">
+                      {activeDeviceProfile.deviceName}
+                    </div>
+                    <div>
+                      {activeDeviceProfile.os === 'ios' ? 'iOS' : 'Android'}{' '}
+                      {activeDeviceProfile.osVersion} · {labConfig.networkProfile}
+                    </div>
+                    <div className="text-emerald-700 font-medium">Unlimited Session</div>
+                  </div>
+                </aside>
+              )}
+
+              {/* Center Neutral Device Stage (Unclipped, Centered) */}
+              <div className="flex-1 flex flex-col items-center justify-center overflow-auto p-3 sm:p-5 relative">
+                {phoneMode === 'virtual' ? (
+                  <div className="flex flex-wrap items-center justify-center gap-6">
+                    {/* Primary Virtual Device */}
+                    <div className="flex items-center gap-2">
+                      <VirtualPhoneViewport
+                        deviceProfile={activeDeviceProfile}
+                        orientation={labConfig.orientation}
+                        isLocked={labConfig.isLocked}
+                        onUnlock={() => setLabConfig((p) => ({ ...p, isLocked: false }))}
+                        zoomToFit={labConfig.zoomToFit}
+                        zoomScale={labConfig.zoomScale}
+                        compact={Boolean(compareDeviceProfile)}
+                        fullScreen={labConfig.fullScreen}
+                        deviceState={virtualState}
+                        setDeviceState={setVirtualState}
+                        uiTree={virtualUiTree}
+                        showAccessibilityOverlay={showUiOverlay}
+                        activeAgentBanner={activeAgentBanner}
+                        activeTapTarget={activeTapTarget}
+                        recordingVoiceFor={recordingVoiceFor}
+                        typingContactId={typingContactId}
+                        onUninstallApp={handleVirtualUninstall}
+                        onInstallApp={handleVirtualInstall}
+                        onWhatsAppMessageSent={(id, name, text, isVoice) => {
+                          void triggerContactReply(id, name, text, isVoice);
+                        }}
+                      />
+                    </div>
+
+                    {/* Side-by-Side Comparison Slot (BrowserStack Multi-Device Style) */}
+                    {compareDeviceProfile ? (
+                      <div className="relative">
+                        <button
+                          type="button"
+                          onClick={() => setCompareDeviceId(null)}
+                          className="absolute -right-2 -top-2 z-30 flex h-7 w-7 items-center justify-center rounded-full border border-slate-300 bg-white text-slate-700 shadow-sm hover:bg-slate-100"
+                          title="Close comparison device"
+                        >
+                          <X size={14} />
+                        </button>
+                        <VirtualPhoneViewport
+                          deviceProfile={compareDeviceProfile}
+                          orientation="portrait"
+                          isLocked={false}
+                          onUnlock={() => {}}
+                          zoomToFit={true}
+                          compact={true}
+                          fullScreen={labConfig.fullScreen}
+                          deviceState={virtualState}
+                          setDeviceState={setVirtualState}
+                          uiTree={virtualUiTree}
+                          showAccessibilityOverlay={showUiOverlay}
+                          activeAgentBanner={activeAgentBanner}
+                          activeTapTarget={activeTapTarget}
+                          recordingVoiceFor={recordingVoiceFor}
+                          typingContactId={typingContactId}
+                          onUninstallApp={handleVirtualUninstall}
+                          onInstallApp={handleVirtualInstall}
+                          onWhatsAppMessageSent={(id, name, text, isVoice) => {
+                            void triggerContactReply(id, name, text, isVoice);
+                          }}
+                        />
+                      </div>
+                    ) : (
+                      !showDevTools && (
+                        <div className="hidden xl:flex flex-col items-center justify-center w-[265px] h-[510px] rounded-[42px] border-2 border-dashed border-slate-400/70 bg-white/30 p-6 text-center space-y-4">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const other =
+                                VIRTUAL_DEVICE_PROFILES.find(
+                                  (p) => p.os !== activeDeviceProfile.os
+                                ) || VIRTUAL_DEVICE_PROFILES[2];
+                              setCompareDeviceId(other.id);
+                            }}
+                            className="flex h-12 w-12 items-center justify-center rounded-full bg-blue-600 text-white hover:bg-blue-700 shadow-sm"
+                            title="Add second device side-by-side"
+                          >
+                            <Plus size={22} />
+                          </button>
+                          <div className="space-y-1">
+                            <div className="text-sm font-semibold text-slate-800">
+                              Compare iPhone & Android
+                            </div>
+                            <p className="text-xs text-slate-600 leading-relaxed">
+                              Run your commands simultaneously on both iOS and Android side-by-side.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const other =
+                                VIRTUAL_DEVICE_PROFILES.find(
+                                  (p) => p.os !== activeDeviceProfile.os
+                                ) || VIRTUAL_DEVICE_PROFILES[2];
+                              setCompareDeviceId(other.id);
+                            }}
+                            className="rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-blue-700"
+                          >
+                            Add{' '}
+                            {activeDeviceProfile.os === 'ios'
+                              ? 'Galaxy S24 Ultra'
+                              : 'iPhone 16 Pro'}
+                          </button>
+                        </div>
+                      )
+                    )}
                   </div>
                 ) : (
-                  <div className="max-h-[340px] divide-y divide-slate-100 overflow-y-auto thin-scrollbar">
-                    {logs.map((log) => (
-                      <div key={log.id} className="px-4 py-3 space-y-1">
-                        <div className="flex items-center justify-between gap-3">
-                          <span className="text-xs font-semibold text-slate-900">{log.title}</span>
-                          <div className="flex items-center gap-2 text-[11px] text-slate-500 font-mono tabular-nums shrink-0">
-                            <span>{log.phase}</span>
-                            {log.durationMs !== undefined && (
-                              <>
-                                <span aria-hidden="true">·</span>
-                                <span>{log.durationMs}ms</span>
-                              </>
-                            )}
-                            <span aria-hidden="true">·</span>
-                            <span>{log.timestamp}</span>
+                  <div className="w-full max-w-md flex flex-col items-center space-y-3">
+                    <RealPhoneViewport
+                      deviceInfo={deviceInfo}
+                      screenshotUrl={screenshotUrl}
+                      uiNodes={uiNodes}
+                      showUiOverlay={showUiOverlay}
+                      isBusy={isBusy}
+                      connectionStatus={connectionStatus}
+                      activeAgentBanner={activeAgentBanner}
+                      onConnectWebUsb={handleConnectWebUsb}
+                      onConnectWireless={handleConnectWireless}
+                      onDisconnect={handleDisconnectReal}
+                      onRefreshScreen={() => {
+                        setIsBusy(true);
+                        refreshRealPhoneState().finally(() => setIsBusy(false));
+                      }}
+                      onManualTap={handleManualTapReal}
+                      onKeyEvent={handleKeyEventReal}
+                    />
+                    {deviceInfo && (
+                      <div className="flex items-center gap-2 text-xs text-slate-700 tabular-nums">
+                        <span>
+                          {deviceInfo.connectionType === 'webusb' ? 'USB ADB' : 'Wireless ADB'}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>{installedPackages.length} 3rd-party apps</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{uiNodes.length} UI nodes</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Right Dark DevTools - Agent Console & Logcat Drawer */}
+              {showDevTools && (
+                <aside className="w-full lg:w-[400px] xl:w-[430px] shrink-0 border-t lg:border-t-0 lg:border-l border-slate-800 bg-[#1A1C1E] text-slate-100 flex flex-col min-h-[360px] lg:min-h-0">
+                  {/* DevTools Header */}
+                  <div className="flex items-center justify-between border-b border-slate-800 px-3.5 py-2.5 bg-[#222528]">
+                    <div className="flex items-center gap-3">
+                      <span className="text-xs font-semibold text-white">
+                        DevTools - Agent & Logcat
+                      </span>
+                      <div className="inline-flex rounded-md bg-slate-900 p-0.5">
+                        <button
+                          type="button"
+                          onClick={() => setDevToolsTab('console')}
+                          className={`rounded px-2 py-0.5 text-[11px] font-medium ${
+                            devToolsTab === 'console'
+                              ? 'bg-blue-600 text-white'
+                              : 'text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          Console
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDevToolsTab('ui')}
+                          className={`rounded px-2 py-0.5 text-[11px] font-medium ${
+                            devToolsTab === 'ui'
+                              ? 'bg-blue-600 text-white'
+                              : 'text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          UI Tree ({phoneMode === 'virtual' ? virtualUiTree.length : uiNodes.length})
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setShowUiOverlay((v) => !v)}
+                        className={`rounded p-1.5 text-xs ${
+                          showUiOverlay
+                            ? 'bg-blue-600 text-white'
+                            : 'text-slate-400 hover:bg-slate-800 hover:text-white'
+                        }`}
+                        title="Toggle UI Tree Overlay"
+                      >
+                        {showUiOverlay ? <Eye size={13} /> : <EyeOff size={13} />}
+                      </button>
+                      {phoneMode === 'virtual' && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setVirtualState((p) => {
+                                const nextVol = Math.min(100, p.settings.volume + 15);
+                                return {
+                                  ...p,
+                                  settings: { ...p.settings, volume: nextVol },
+                                  lastToast: `Volume ${nextVol}%`,
+                                };
+                              })
+                            }
+                            className="rounded p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+                            title="Volume Up"
+                          >
+                            <Volume2 size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setVirtualState((p) => {
+                                const nextVol = Math.max(0, p.settings.volume - 15);
+                                return {
+                                  ...p,
+                                  settings: { ...p.settings, volume: nextVol },
+                                  lastToast: `Volume ${nextVol}%`,
+                                };
+                              })
+                            }
+                            className="rounded p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+                            title="Volume Down"
+                          >
+                            <Volume1 size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setVirtualState(INITIAL_VIRTUAL_DEVICE_STATE);
+                              setAgentReply('Virtual device reset to factory defaults.');
+                            }}
+                            className="rounded p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+                            title="Reset Device"
+                          >
+                            <RotateCcw size={13} />
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setShowDevTools(false)}
+                        className="rounded p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+                        title="Close DevTools"
+                      >
+                        <X size={13} />
+                      </button>
+                    </div>
+                  </div>
+
+                  {devToolsTab === 'console' ? (
+                    <div className="flex-1 flex flex-col min-h-0">
+                      {/* Command & Controls */}
+                      <div className="p-3.5 space-y-3 border-b border-slate-800">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="inline-flex items-center gap-1 rounded-md bg-slate-900 p-0.5">
+                            <button
+                              type="button"
+                              onClick={() => setFastAutoExecute(true)}
+                              className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium ${
+                                fastAutoExecute
+                                  ? 'bg-blue-600 text-white'
+                                  : 'text-slate-400 hover:text-white'
+                              }`}
+                            >
+                              <Zap size={11} />
+                              Fast Auto
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setFastAutoExecute(false)}
+                              className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-medium ${
+                                !fastAutoExecute
+                                  ? 'bg-amber-600 text-white'
+                                  : 'text-slate-400 hover:text-white'
+                              }`}
+                            >
+                              <ShieldAlert size={11} />
+                              Confirm Sensitive
+                            </button>
                           </div>
+
+                          {isRunningAgent && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                stopLoopRef.current = true;
+                              }}
+                              className="inline-flex items-center gap-1 rounded bg-red-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-red-700"
+                            >
+                              <Square size={10} />
+                              Stop
+                            </button>
+                          )}
                         </div>
-                        <p className="text-xs text-slate-600">{log.detail}</p>
-                        {log.adbCommand && (
-                          <div className="mt-1 rounded bg-slate-950 px-2.5 py-1.5 font-mono text-[11px] text-slate-200 overflow-x-auto">
-                            {log.adbCommand}
+
+                        <form
+                          onSubmit={(e) => {
+                            e.preventDefault();
+                            handleRunCommand();
+                          }}
+                          className="flex items-center gap-1.5"
+                        >
+                          <button
+                            type="button"
+                            onClick={toggleVoiceInput}
+                            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border ${
+                              isListening
+                                ? 'border-red-500 bg-red-600 text-white'
+                                : 'border-slate-700 bg-slate-900 text-slate-300 hover:bg-slate-800'
+                            }`}
+                            title={isListening ? 'Stop voice input' : 'Speak command'}
+                          >
+                            {isListening ? <MicOff size={15} /> : <Mic size={15} />}
+                          </button>
+                          <input
+                            type="text"
+                            value={commandInput}
+                            onChange={(e) => setCommandInput(e.target.value)}
+                            placeholder='e.g. "Send WhatsApp to Abdullah" or "Open Safari"'
+                            className="h-9 flex-1 rounded-lg border border-slate-700 bg-[#111315] px-3 text-xs text-white placeholder:text-slate-500 focus:border-blue-500 focus:outline-none"
+                          />
+                          <button
+                            type="submit"
+                            disabled={isRunningAgent || !commandInput.trim()}
+                            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-50 shrink-0"
+                          >
+                            <Send size={13} />
+                            {isRunningAgent ? 'Running' : 'Run'}
+                          </button>
+                        </form>
+
+                        <div className="flex flex-wrap gap-1.5">
+                          {PRESET_COMMANDS.map((preset) => (
+                            <button
+                              key={preset.label}
+                              type="button"
+                              disabled={isRunningAgent}
+                              onClick={() => handleRunCommand(preset.command)}
+                              className="rounded-md border border-slate-700 bg-[#24272B] px-2 py-1 text-[11px] font-medium text-slate-200 hover:border-blue-500 hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap"
+                            >
+                              {preset.label}
+                            </button>
+                          ))}
+                        </div>
+
+                        {errorMessage && (
+                          <div className="rounded-lg border border-red-800 bg-red-950/60 px-3 py-2 text-xs text-red-200">
+                            {errorMessage}
+                          </div>
+                        )}
+
+                        {pendingConfirmation && (
+                          <div className="rounded-lg border border-amber-700 bg-amber-950/60 p-3 space-y-2">
+                            <div className="text-xs font-semibold text-amber-200">
+                              Confirm Action ({phoneMode === 'real' ? 'Real Phone' : activeDeviceProfile.deviceName})
+                            </div>
+                            <p className="text-xs text-amber-100">{pendingConfirmation.label}</p>
+                            <div className="rounded bg-black/60 px-2 py-1 font-mono text-[11px] text-slate-200">
+                              {pendingConfirmation.adbCommand}
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => pendingConfirmation.resolve(true)}
+                                className="inline-flex items-center gap-1 rounded bg-blue-600 px-3 py-1 text-xs font-medium text-white hover:bg-blue-700"
+                              >
+                                <Check size={12} />
+                                Approve
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => pendingConfirmation.resolve(false)}
+                                className="rounded border border-slate-600 bg-slate-800 px-3 py-1 text-xs font-medium text-slate-200 hover:bg-slate-700"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {agentReply && (
+                          <div className="rounded-lg border border-slate-700 bg-[#24272B] px-3 py-2 text-xs text-slate-100">
+                            {agentReply}
                           </div>
                         )}
                       </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
 
-            {/* Right Column: Dual Target Switcher + Phone Viewport */}
-            <div className="lg:col-span-5 flex flex-col items-center space-y-4">
-              {/* Target Mode Switcher */}
-              <div className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white p-1">
-                <button
-                  type="button"
-                  onClick={() => setPhoneMode('virtual')}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                    phoneMode === 'virtual'
-                      ? 'bg-slate-900 text-white'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <Cpu size={14} />
-                  Virtual Mobile
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPhoneMode('real')}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                    phoneMode === 'real'
-                      ? 'bg-blue-600 text-white'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <Smartphone size={14} />
-                  Real Phone {deviceInfo ? '(Connected)' : '(ADB)'}
-                </button>
-              </div>
+                      {/* Dark Logcat / Execution Trace */}
+                      <div className="flex items-center justify-between border-b border-slate-800 bg-[#141618] px-3.5 py-2">
+                        <span className="font-mono text-[11px] text-slate-400">
+                          {phoneMode === 'virtual'
+                            ? activeDeviceProfile.os === 'ios'
+                              ? 'com.apple.SpringBoard · iOS Console'
+                              : 'com.mobilis.agent · Logcat'
+                            : 'adb logcat · Real Device'}
+                        </span>
+                        {logs.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setLogs([])}
+                            className="inline-flex items-center gap-1 text-[11px] text-slate-400 hover:text-white"
+                          >
+                            <Trash2 size={11} />
+                            Clear
+                          </button>
+                        )}
+                      </div>
 
-              {phoneMode === 'virtual' ? (
-                <>
-                  <VirtualPhoneViewport
-                    deviceState={virtualState}
-                    setDeviceState={setVirtualState}
-                    uiTree={virtualUiTree}
-                    showAccessibilityOverlay={showUiOverlay}
-                    activeAgentBanner={activeAgentBanner}
-                    activeTapTarget={activeTapTarget}
-                    recordingVoiceFor={recordingVoiceFor}
-                    typingContactId={typingContactId}
-                    onUninstallApp={handleVirtualUninstall}
-                    onInstallApp={handleVirtualInstall}
-                    onWhatsAppMessageSent={(id, name, text, isVoice) => {
-                      void triggerContactReply(id, name, text, isVoice);
-                    }}
-                  />
-                  <div className="flex items-center gap-2 text-xs text-slate-500 tabular-nums">
-                    <span>Virtual Android 15</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{virtualState.installedApps.length} installed apps</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{virtualUiTree.length} UI nodes</span>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <RealPhoneViewport
-                    deviceInfo={deviceInfo}
-                    screenshotUrl={screenshotUrl}
-                    uiNodes={uiNodes}
-                    showUiOverlay={showUiOverlay}
-                    isBusy={isBusy}
-                    connectionStatus={connectionStatus}
-                    activeAgentBanner={activeAgentBanner}
-                    onConnectWebUsb={handleConnectWebUsb}
-                    onConnectWireless={handleConnectWireless}
-                    onDisconnect={handleDisconnectReal}
-                    onRefreshScreen={() => {
-                      setIsBusy(true);
-                      refreshRealPhoneState().finally(() => setIsBusy(false));
-                    }}
-                    onManualTap={handleManualTapReal}
-                    onKeyEvent={handleKeyEventReal}
-                  />
-                  {deviceInfo && (
-                    <div className="flex items-center gap-2 text-xs text-slate-500 tabular-nums">
-                      <span>
-                        {deviceInfo.connectionType === 'webusb' ? 'USB ADB' : 'Wireless ADB'}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span>{installedPackages.length} 3rd-party apps</span>
-                      <span aria-hidden="true">·</span>
-                      <span>{uiNodes.length} UI nodes</span>
+                      <div className="flex-1 overflow-y-auto bg-[#111315] p-3 font-mono text-[11px] space-y-2.5 thin-scrollbar">
+                        {logs.length === 0 ? (
+                          <div className="py-8 text-center font-sans text-xs text-slate-500">
+                            Run any command above or tap apps inside {activeDeviceProfile.deviceName} to inspect live execution logs.
+                          </div>
+                        ) : (
+                          logs.map((log) => (
+                            <div key={log.id} className="border-b border-slate-800/70 pb-2 space-y-1">
+                              <div className="flex items-center justify-between gap-2">
+                                <span
+                                  className={
+                                    log.phase === 'error'
+                                      ? 'text-red-400 font-semibold'
+                                      : log.phase === 'done'
+                                        ? 'text-emerald-400 font-semibold'
+                                        : 'text-sky-400 font-semibold'
+                                  }
+                                >
+                                  {log.timestamp} {log.phase.toUpperCase()} · {log.title}
+                                </span>
+                                {log.durationMs !== undefined && (
+                                  <span className="text-slate-500 tabular-nums shrink-0">
+                                    {log.durationMs}ms
+                                  </span>
+                                )}
+                              </div>
+                              <div className="text-slate-300 font-sans text-xs">{log.detail}</div>
+                              {log.adbCommand && (
+                                <div className="rounded bg-black/60 px-2 py-1 text-amber-300 overflow-x-auto">
+                                  $ {log.adbCommand}
+                                </div>
+                              )}
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex-1 overflow-y-auto bg-[#111315] p-3 font-mono text-[11px] space-y-2 thin-scrollbar">
+                      {(phoneMode === 'virtual' ? virtualUiTree : uiNodes).map((node) => {
+                        const isVirtual = 'nodeId' in node;
+                        return (
+                          <div
+                            key={isVirtual ? node.nodeId : node.index}
+                            className="rounded-lg border border-slate-800 bg-[#1A1C1E] p-2.5 space-y-1"
+                          >
+                            <div className="flex items-center justify-between text-sky-400">
+                              <span>{isVirtual ? node.nodeId : `node_${node.index}`}</span>
+                              <span className="text-slate-500">{node.className}</span>
+                            </div>
+                            <div className="text-slate-200">{node.text || '(no text)'}</div>
+                            <div className="text-slate-500 truncate">{node.resourceId}</div>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
-                </>
+                </aside>
               )}
             </div>
           </div>
+        )}
+
+        {activeTab === 'ai_chat' && (
+          <AiChatAssistantPanel
+            uid={currentAuthUser.uid}
+            displayName={userProfile.displayName}
+            preferredLanguage={userProfile.preferredLanguage}
+            onSwitchToAgent={() => setActiveTab('studio')}
+          />
         )}
 
         {activeTab === 'bridge' && (
@@ -1445,6 +2278,9 @@ export default function App() {
         )}
         {activeTab === 'source' && <AndroidSourcePanel />}
         {activeTab === 'architecture' && <ArchitecturePanel />}
+        {activeTab === 'admin' && isAdminUser && (
+          <AdminPanel currentAdminUid={currentAuthUser.uid} />
+        )}
       </main>
     </div>
   );

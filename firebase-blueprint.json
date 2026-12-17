@@ -2,7 +2,7 @@
   "entities": {
     "UserAccountProfile": {
       "title": "UserAccountProfile",
-      "description": "Authenticated Mobilis user profile storing account identity and answers to Important Setup & Security Questions.",
+      "description": "Authenticated Mobilis user profile storing verified email, phone number, Important Questions answers, and admin ban status.",
       "type": "object",
       "properties": {
         "uid": {
@@ -18,6 +18,17 @@
           "minLength": 3,
           "maxLength": 254,
           "description": "Verified email address of the signed-in user."
+        },
+        "phoneNumber": {
+          "type": "string",
+          "minLength": 7,
+          "maxLength": 25,
+          "pattern": "^\\+[0-9]{6,20}$",
+          "description": "Phone number in E.164 format."
+        },
+        "phoneVerified": {
+          "type": "boolean",
+          "description": "Whether phone OTP verification is complete."
         },
         "displayName": {
           "type": "string",
@@ -59,9 +70,24 @@
           "maxLength": 120,
           "description": "Main automation goal chosen during Important Questions onboarding."
         },
+        "appUseMode": {
+          "type": "string",
+          "enum": ["mobile_agent", "ai_chat"],
+          "description": "Mandatory choice of whether to use the app for Mobile Agent Control or AI Chat & Voice."
+        },
         "onboardingCompleted": {
           "type": "boolean",
           "description": "Whether the user completed the Important Questions step."
+        },
+        "isBanned": {
+          "type": "boolean",
+          "description": "Whether this account has been banned by an administrator."
+        },
+        "banReason": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200,
+          "description": "Optional reason shown on the user ban notification screen."
         },
         "createdAt": {
           "type": "string",
@@ -77,6 +103,8 @@
       "required": [
         "uid",
         "email",
+        "phoneNumber",
+        "phoneVerified",
         "displayName",
         "preferredLanguage",
         "securityQuestion",
@@ -93,7 +121,7 @@
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserAccountProfile" },
-      "description": "Owner-only user profile and Important Questions answers."
+      "description": "Owner and admin-managed user profile including ban status and Important Questions answers."
     }
   }
 }

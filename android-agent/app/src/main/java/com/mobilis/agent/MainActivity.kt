@@ -113,17 +113,21 @@ class MainActivity : AppCompatActivity() {
         }
         val subtitle = TextView(this).apply {
             text = if (hasAccount) {
-                "Apna Email aur PIN daal kar login karein. Us ke baad Important Sawal ya Agent Studio khulega."
+                "Enter your email and PIN to sign in. Next you will access Important Questions or Agent Studio."
             } else {
-                "Step 1: Apna Email aur PIN banayein. Agle step me 5 Important Sawal pooche jayenge."
+                "Step 1: Create your email and PIN. In the next step, you will answer 5 Important Questions."
             }
             textSize = 13f
             setTextColor(Color.parseColor("#94A3B8"))
             setPadding(0, dp(6), 0, dp(20))
         }
 
-        val emailInput = styledInput("Email (e.g., sami@gmail.com)", InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS).apply {
+        val emailInput = styledInput("Email (e.g., name@gmail.com)", InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS).apply {
             if (hasAccount) setText(savedEmail)
+        }
+        val phoneInput = styledInput("Mobile Number (e.g., +15551234567)", InputType.TYPE_CLASS_PHONE).apply {
+            val savedPhone = prefs.getString("account_phone", "") ?: ""
+            if (savedPhone.isNotBlank()) setText(savedPhone)
         }
         val pinInput = styledInput("4+ Digit PIN / Password", InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
         val errorLabel = TextView(this).apply {
@@ -133,31 +137,37 @@ class MainActivity : AppCompatActivity() {
         }
 
         val loginBtn = styledButton(
-            if (hasAccount) "Login Karein" else "Account Banayein & Aage Badhein",
+            if (hasAccount) "Sign In" else "Create Account & Continue",
             "#2563EB",
             Color.WHITE
         ) {
             val email = emailInput.text.toString().trim().lowercase()
+            val phone = phoneInput.text.toString().trim()
             val pin = pinInput.text.toString().trim()
             if (!email.contains("@") || email.length < 5) {
-                errorLabel.text = "Valid email address likhein."
+                errorLabel.text = "Please enter a valid email address."
+                return@styledButton
+            }
+            if (!hasAccount && phone.length < 10) {
+                errorLabel.text = "Please enter a valid mobile number (e.g., +15551234567)."
                 return@styledButton
             }
             if (pin.length < 4) {
-                errorLabel.text = "Kam az kam 4 characters ka PIN likhein."
+                errorLabel.text = "PIN must be at least 4 characters long."
                 return@styledButton
             }
 
             if (hasAccount) {
                 val storedHash = prefs.getString("pin_hash", "") ?: ""
                 if (email != savedEmail || hashText(pin) != storedHash) {
-                    errorLabel.text = "Email ya PIN ghalat hai. Dobara check karein."
+                    errorLabel.text = "Incorrect email or PIN. Please try again."
                     return@styledButton
                 }
                 prefs.edit().putBoolean("logged_in", true).apply()
             } else {
                 prefs.edit()
                     .putString("account_email", email)
+                    .putString("account_phone", phone)
                     .putString("pin_hash", hashText(pin))
                     .putBoolean("logged_in", true)
                     .apply()
@@ -168,26 +178,29 @@ class MainActivity : AppCompatActivity() {
         layout.addView(title)
         layout.addView(subtitle)
         layout.addView(emailInput, spaceParams(bottom = 12))
+        if (!hasAccount) {
+            layout.addView(phoneInput, spaceParams(bottom = 12))
+        }
         layout.addView(pinInput, spaceParams(bottom = 8))
         layout.addView(errorLabel)
         layout.addView(loginBtn, spaceParams(bottom = 12))
 
         if (hasAccount && prefs.getBoolean("questions_done", false)) {
             val resetHint = TextView(this).apply {
-                text = "Security Sawal: ${prefs.getString("security_question", "")}"
+                text = "Security Question: ${prefs.getString("security_question", "")}"
                 textSize = 12f
                 setTextColor(Color.parseColor("#CBD5E1"))
                 setPadding(0, dp(12), 0, dp(6))
             }
-            val recoveryInput = styledInput("Security sawal ka jawab (agar PIN bhool jayein)", InputType.TYPE_CLASS_TEXT)
-            val recoverBtn = styledButton("Security Jawab se PIN Reset Karein", "#334155", Color.WHITE) {
+            val recoveryInput = styledInput("Security answer (if you forgot your PIN)", InputType.TYPE_CLASS_TEXT)
+            val recoverBtn = styledButton("Reset PIN with Security Answer", "#334155", Color.WHITE) {
                 val ans = recoveryInput.text.toString().trim().lowercase()
                 val storedAnsHash = prefs.getString("security_answer_hash", "") ?: ""
                 val newPin = pinInput.text.toString().trim()
                 if (ans.isBlank() || hashText(ans) != storedAnsHash) {
-                    errorLabel.text = "Security sawal ka jawab match nahi hua."
+                    errorLabel.text = "Security answer does not match."
                 } else if (newPin.length < 4) {
-                    errorLabel.text = "Naya 4+ character PIN upar PIN box me likhein."
+                    errorLabel.text = "Enter a new 4+ character PIN in the PIN field above."
                 } else {
                     prefs.edit()
                         .putString("pin_hash", hashText(newPin))
@@ -216,52 +229,52 @@ class MainActivity : AppCompatActivity() {
         }
 
         val title = TextView(this).apply {
-            text = "Important Sawal (Setup & Security)"
+            text = "Important Questions (Setup & Security)"
             textSize = 21f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
         }
         val subtitle = TextView(this).apply {
-            text = "Yeh 5 zaroori sawal aap ke agent aur security recovery ke liye hain."
+            text = "These 5 required questions personalize your agent and protect account recovery."
             textSize = 13f
             setTextColor(Color.parseColor("#94A3B8"))
             setPadding(0, dp(4), 0, dp(16))
         }
 
-        val nameInput = styledInput("1. Apka Naam / Nickname (e.g., Samiullah)", InputType.TYPE_CLASS_TEXT).apply {
+        val nameInput = styledInput("1. Your Full Name or Nickname (e.g., Alex)", InputType.TYPE_CLASS_TEXT).apply {
             setText(prefs.getString("display_name", "") ?: "")
         }
 
-        val langLabel = fieldLabel("2. Commands kis zubaan me denge?")
-        val languages = arrayOf("Roman Urdu", "Hinglish", "English")
+        val langLabel = fieldLabel("2. Preferred command language:")
+        val languages = arrayOf("English", "Roman Urdu", "Hinglish")
         val langSpinner = styledSpinner(languages).apply {
-            val savedLang = prefs.getString("preferred_language", "Roman Urdu")
+            val savedLang = prefs.getString("preferred_language", "English")
             val idx = languages.indexOf(savedLang)
             if (idx >= 0) setSelection(idx)
         }
 
-        val secLabel = fieldLabel("3. Important Security Sawal aur Jawab:")
+        val secLabel = fieldLabel("3. Important Security Question & Answer:")
         val questions = arrayOf(
-            "Apke bachpan ke best friend ka naam kya hai?",
-            "Apke pehle mobile phone ka model kya tha?",
-            "Apke favorite shehar ka naam kya hai?",
-            "Apki walida / ghar ka khas nickname kya hai?"
+            "What is your childhood best friend's name?",
+            "What was the model of your first mobile phone?",
+            "What is the name of your favorite city?",
+            "What is your family's special nickname for you?"
         )
         val secSpinner = styledSpinner(questions).apply {
             val savedQ = prefs.getString("security_question", questions[0])
             val idx = questions.indexOf(savedQ)
             if (idx >= 0) setSelection(idx)
         }
-        val secAnswerInput = styledInput("Security sawal ka jawab likhein", InputType.TYPE_CLASS_TEXT)
+        val secAnswerInput = styledInput("Enter your security answer", InputType.TYPE_CLASS_TEXT)
 
         val contactInput = styledInput("4. Favorite WhatsApp / Call Contact (e.g., Abdullah)", InputType.TYPE_CLASS_TEXT).apply {
             setText(prefs.getString("favorite_contact", "Abdullah") ?: "Abdullah")
         }
 
-        val safetyLabel = fieldLabel("5. Safety Rule (Action se pehle confirmation):")
+        val safetyLabel = fieldLabel("5. Safety Rule (Confirmation before actions):")
         val safetyOptions = arrayOf(
-            "Har sensitive action par poochein (Recommended)",
-            "Sirf App Delete par poochein"
+            "Ask before sensitive actions (Recommended)",
+            "Only ask before uninstalling apps"
         )
         val safetySpinner = styledSpinner(safetyOptions).apply {
             val savedSafety = prefs.getString("safety_mode", safetyOptions[0])
@@ -275,21 +288,21 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, dp(4), 0, dp(8))
         }
 
-        val saveBtn = styledButton("Save Karein aur Studio Kholein", "#059669", Color.WHITE) {
+        val saveBtn = styledButton("Save & Open Studio", "#059669", Color.WHITE) {
             val name = nameInput.text.toString().trim()
             val answer = secAnswerInput.text.toString().trim().lowercase()
             val contact = contactInput.text.toString().trim()
 
             if (name.isBlank()) {
-                errLabel.text = "Sawal 1: Apna naam zaroor likhein."
+                errLabel.text = "Question 1: Please enter your name."
                 return@styledButton
             }
             if (answer.isBlank() && !isEditing) {
-                errLabel.text = "Sawal 3: Security sawal ka jawab zaroor likhein."
+                errLabel.text = "Question 3: Please enter a security answer."
                 return@styledButton
             }
             if (contact.isBlank()) {
-                errLabel.text = "Sawal 4: Favorite contact zaroor likhein."
+                errLabel.text = "Question 4: Please enter a favorite contact."
                 return@styledButton
             }
 
@@ -323,7 +336,7 @@ class MainActivity : AppCompatActivity() {
         layout.addView(saveBtn, spaceParams(bottom = 10))
 
         if (isEditing) {
-            val backBtn = styledButton("Wapas Agent Studio", "#334155", Color.WHITE) {
+            val backBtn = styledButton("Back to Agent Studio", "#334155", Color.WHITE) {
                 showStudioScreen()
             }
             layout.addView(backBtn, spaceParams(bottom = 10))
@@ -348,7 +361,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val titleText = TextView(this).apply {
-            text = "Assalam-o-Alaikum, $userName"
+            text = "Welcome, $userName"
             textSize = 22f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
@@ -375,7 +388,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         inputField = styledInput(
-            "Command (e.g., WhatsApp $favContact Assalam o Alaikum)",
+            "Command (e.g., Send WhatsApp to $favContact saying Hello)",
             InputType.TYPE_CLASS_TEXT
         )
 
@@ -398,7 +411,7 @@ class MainActivity : AppCompatActivity() {
             startActivity(intent)
         }
 
-        val editQuestionsBtn = styledButton("Important Sawal Edit Karein", "#1E293B", Color.WHITE) {
+        val editQuestionsBtn = styledButton("Edit Important Questions", "#1E293B", Color.WHITE) {
             showImportantQuestionsScreen(isEditing = true)
         }
 

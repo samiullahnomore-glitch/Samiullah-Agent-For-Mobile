@@ -1,9 +1,61 @@
 import type {
+  VirtualDeviceProfile,
   VirtualDeviceState,
   VirtualInstalledApp,
   VirtualUiNode,
   VirtualWhatsAppContact,
 } from '../types/agent';
+
+export const VIRTUAL_DEVICE_PROFILES: VirtualDeviceProfile[] = [
+  {
+    id: 'iphone_16_pro',
+    os: 'ios',
+    osVersion: '18.0',
+    deviceName: 'iPhone 16 Pro',
+    resolutionLabel: '1206 × 2622 · 120Hz',
+    bezelStyle: 'iphone_titanium',
+  },
+  {
+    id: 'iphone_15_pro_max',
+    os: 'ios',
+    osVersion: '17.5',
+    deviceName: 'iPhone 15 Pro Max',
+    resolutionLabel: '1290 × 2796 · 120Hz',
+    bezelStyle: 'iphone_titanium',
+  },
+  {
+    id: 'samsung_s24_ultra',
+    os: 'android',
+    osVersion: '14.0',
+    deviceName: 'Samsung Galaxy S24 Ultra',
+    resolutionLabel: '1440 × 3120 · QHD+',
+    bezelStyle: 'galaxy_ultra',
+  },
+  {
+    id: 'samsung_s22_ultra',
+    os: 'android',
+    osVersion: '12.0',
+    deviceName: 'Samsung Galaxy S22 Ultra',
+    resolutionLabel: '1440 × 3088 · Dynamic AMOLED',
+    bezelStyle: 'galaxy_ultra',
+  },
+  {
+    id: 'pixel_9_pro',
+    os: 'android',
+    osVersion: '15.0',
+    deviceName: 'Google Pixel 9 Pro',
+    resolutionLabel: '1280 × 2856 · LTPO',
+    bezelStyle: 'pixel_pro',
+  },
+];
+
+export const GPS_LOCATION_PRESETS = [
+  'San Francisco, US (37.7749, -122.4194)',
+  'New York, US (40.7128, -74.0060)',
+  'London, UK (51.5072, -0.1276)',
+  'Dubai, UAE (25.2048, 55.2708)',
+  'Lahore, PK (31.5204, 74.3587)',
+];
 
 export const PLAY_STORE_CATALOG: VirtualInstalledApp[] = [
   {
@@ -136,7 +188,7 @@ export const INITIAL_CONTACTS: VirtualWhatsAppContact[] = [
         id: 'm_1',
         sender: 'contact',
         type: 'text',
-        text: 'Assalam o Alaikum bhai, aaj office kis time aoge?',
+        text: 'Hey, what time are you coming to the office today?',
         timestamp: '09:12',
         status: 'read',
       },
@@ -144,7 +196,7 @@ export const INITIAL_CONTACTS: VirtualWhatsAppContact[] = [
         id: 'm_2',
         sender: 'me',
         type: 'text',
-        text: 'Walaikum Assalam, bas thori der me nikal raha hun.',
+        text: 'Hey, just leaving in a few minutes.',
         timestamp: '09:14',
         status: 'read',
       },
@@ -162,7 +214,7 @@ export const INITIAL_CONTACTS: VirtualWhatsAppContact[] = [
         id: 'm_3',
         sender: 'contact',
         type: 'text',
-        text: 'Project files drive pe upload kardi hain.',
+        text: 'I have uploaded the project files to Drive.',
         timestamp: 'Yesterday',
         status: 'read',
       },
@@ -180,7 +232,7 @@ export const INITIAL_CONTACTS: VirtualWhatsAppContact[] = [
         id: 'm_4',
         sender: 'contact',
         type: 'text',
-        text: 'Ghar wapsi pe doodh lete aana beta.',
+        text: 'Could you bring some milk on your way home?',
         timestamp: '10:05',
         status: 'read',
       },
@@ -198,7 +250,7 @@ export const INITIAL_CONTACTS: VirtualWhatsAppContact[] = [
         id: 'm_5',
         sender: 'contact',
         type: 'text',
-        text: 'Design review kal 11 baje rakh lein?',
+        text: 'Shall we schedule the design review for 11 AM tomorrow?',
         timestamp: '14:20',
         status: 'read',
       },
@@ -216,7 +268,7 @@ export const INITIAL_CONTACTS: VirtualWhatsAppContact[] = [
         id: 'm_6',
         sender: 'contact',
         type: 'voice',
-        text: 'Yar evening me cricket ka plan bana hai, ready rehna!',
+        text: 'Hey, we have a cricket match planned for this evening, be ready!',
         voiceDurationSec: 6,
         timestamp: '16:45',
         status: 'read',

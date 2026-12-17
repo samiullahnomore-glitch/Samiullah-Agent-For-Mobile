@@ -31,6 +31,17 @@ const ai = new GoogleGenAI({
   },
 });
 
+// Audio transcription and TTS require v1beta (SDK 3.0+ defaults to v1).
+const audioAi = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY,
+  apiVersion: 'v1beta',
+  httpOptions: {
+    headers: {
+      'User-Agent': 'aistudio-build',
+    },
+  },
+});
+
 const realPhoneDeclarations: FunctionDeclaration[] = [
   {
     name: 'tap_coordinates',
@@ -521,15 +532,28 @@ ${JSON.stringify(body.uiTree ?? [], null, 2)}
 
 User Command: "${command}"`;
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: contextPrompt,
-        config: {
-          systemInstruction,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          tools: [{ functionDeclarations: virtualPhoneDeclarations }],
-        },
-      });
+      const runVirtualPlan = (modelName: string) =>
+        ai.models.generateContent({
+          model: modelName,
+          contents: contextPrompt,
+          config: {
+            systemInstruction,
+            thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+            tools: [{ functionDeclarations: virtualPhoneDeclarations }],
+          },
+        });
+
+      let response;
+      try {
+        response = await runVirtualPlan('gemini-4-hydrogen');
+      } catch (primaryErr) {
+        const msg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
+        if (/503|UNAVAILABLE|overloaded|high demand/i.test(msg)) {
+          response = await runVirtualPlan('gemini-3.5-flash-lite');
+        } else {
+          throw primaryErr;
+        }
+      }
 
       const functionCalls = response.functionCalls ?? [];
       const actions = functionCalls.map((fc, idx) => {
@@ -584,15 +608,28 @@ ${JSON.stringify(body.uiNodes ?? [], null, 2)}`;
     }
     parts.push({ text: promptText });
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: { parts },
-      config: {
-        systemInstruction,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        tools: [{ functionDeclarations: realPhoneDeclarations }],
-      },
-    });
+    const runRealPlan = (modelName: string) =>
+      ai.models.generateContent({
+        model: modelName,
+        contents: { parts },
+        config: {
+          systemInstruction,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          tools: [{ functionDeclarations: realPhoneDeclarations }],
+        },
+      });
+
+    let response;
+    try {
+      response = await runRealPlan('gemini-4-hydrogen');
+    } catch (primaryErr) {
+      const msg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
+      if (/503|UNAVAILABLE|overloaded|high demand/i.test(msg)) {
+        response = await runRealPlan('gemini-3.5-flash-lite');
+      } else {
+        throw primaryErr;
+      }
+    }
 
     const functionCalls = response.functionCalls ?? [];
     const actions = functionCalls.map((fc, idx) => {
@@ -671,29 +708,42 @@ Strict Rules:
 4. If the user states a plan or asks a question (e.g., "10 min me a raha hun", "meeting start ho rahi hai", "kal free ho?"), respond specifically to that exact topic (e.g., "Theek hai bhai jaldi aao, me wait kar raha hun", "Okay me abhi join kar rahi hun").
 5. Keep it concise (1-2 natural WhatsApp sentences) in the SAME language style as the user's message (Roman Urdu if Roman Urdu, English if English).`;
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: `Recent chat history:
+    const runWhatsappReply = (modelName: string) =>
+      ai.models.generateContent({
+        model: modelName,
+        contents: `Recent chat history:
 ${JSON.stringify(recentMessages ?? [], null, 2)}
 
 User just sent (${isVoiceNote ? 'Voice Note' : 'Text Message'}): "${incomingMessage}"
 
 Respond directly as ${contactName}.`,
-      config: {
-        systemInstruction,
-        thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-        responseMimeType: 'application/json',
-        responseSchema: {
-          type: Type.OBJECT,
-          properties: {
-            replyText: { type: Type.STRING, description: 'Direct, natural WhatsApp reply to the user message' },
-            replyType: { type: Type.STRING, description: 'text or voice' },
-            voiceDurationSec: { type: Type.INTEGER, description: 'Duration 3-7 if voice' },
+        config: {
+          systemInstruction,
+          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              replyText: { type: Type.STRING, description: 'Direct, natural WhatsApp reply to the user message' },
+              replyType: { type: Type.STRING, description: 'text or voice' },
+              voiceDurationSec: { type: Type.INTEGER, description: 'Duration 3-7 if voice' },
+            },
+            required: ['replyText', 'replyType'],
           },
-          required: ['replyText', 'replyType'],
         },
-      },
-    });
+      });
+
+    let response;
+    try {
+      response = await runWhatsappReply('gemini-4-hydrogen');
+    } catch (primaryErr) {
+      const msg = primaryErr instanceof Error ? primaryErr.message : String(primaryErr);
+      if (/503|UNAVAILABLE|overloaded|high demand/i.test(msg)) {
+        response = await runWhatsappReply('gemini-3.5-flash-lite');
+      } else {
+        throw primaryErr;
+      }
+    }
 
     const rawText = (response.text ?? '').trim();
     const cleaned = rawText
@@ -724,6 +774,192 @@ Respond directly as ${contactName}.`,
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : 'Failed to generate reply';
     console.error('WhatsApp reply error:', err);
+    res.status(500).json({ error: message });
+  }
+});
+
+app.post('/api/ai/chat', async (req, res) => {
+  try {
+    const { messages, userName, preferredLanguage, voiceMode } = req.body as {
+      messages?: Array<{ role: 'user' | 'assistant'; text: string }>;
+      userName?: string;
+      preferredLanguage?: string;
+      voiceMode?: boolean;
+    };
+
+    const cleanMessages = (messages ?? [])
+      .filter((m) => m && typeof m.text === 'string' && m.text.trim().length > 0)
+      .slice(-16);
+
+    if (cleanMessages.length === 0) {
+      res.status(400).json({ error: 'At least one message is required.' });
+      return;
+    }
+
+    if (!process.env.GEMINI_API_KEY) {
+      res.status(500).json({
+        error: 'GEMINI_API_KEY is missing. Please configure it in Settings > Secrets.',
+      });
+      return;
+    }
+
+    const latestUserMsg = cleanMessages[cleanMessages.length - 1];
+    const historyBlock = cleanMessages
+      .slice(0, -1)
+      .map((m) => `${m.role === 'user' ? 'User' : 'Assistant'}: ${m.text}`)
+      .join('\n\n');
+
+    const inputPrompt = historyBlock
+      ? `Conversation history:\n${historyBlock}\n\nLatest user message:\n${latestUserMsg.text}`
+      : latestUserMsg.text;
+
+    const systemInstruction = `You are Mobilis AI, a friendly, fast, highly capable conversational AI assistant (like Gemini and ChatGPT).
+User's name: ${userName || 'Friend'}.
+Preferred language setting: ${preferredLanguage || 'english'} (always reply naturally in the same language the user writes or speaks in—English, Urdu, or Roman Urdu).
+${
+  voiceMode
+    ? 'Voice conversation mode is ACTIVE: keep your answer clear, conversational, warm, and concise (2 to 5 short sentences without markdown symbols or code blocks unless asked) so it sounds natural when spoken aloud.'
+    : 'You can provide clear explanations, step-by-step answers, writing help, and clean code blocks when helpful.'
+}`;
+
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders();
+
+    const createChatStream = (modelName: string) =>
+      ai.interactions.create({
+        model: modelName,
+        input: inputPrompt,
+        system_instruction: systemInstruction,
+        generation_config: {
+          thinking_level: modelName === 'gemini-3.5-flash-lite' ? 'minimal' : 'low',
+        },
+        stream: true,
+        store: false,
+      });
+
+    let stream;
+    try {
+      stream = await createChatStream('gemini-3.5-flash-lite');
+    } catch {
+      stream = await createChatStream('gemini-4-hydrogen');
+    }
+
+    for await (const event of stream) {
+      if (event.event_type === 'step.delta' && event.delta.type === 'text' && event.delta.text) {
+        res.write(`data: ${JSON.stringify({ delta: event.delta.text })}\n\n`);
+      }
+    }
+
+    res.write(`data: ${JSON.stringify({ done: true })}\n\n`);
+    res.end();
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Failed to generate AI response';
+    console.error('AI chat error:', err);
+    if (!res.headersSent) {
+      res.status(500).json({ error: message });
+    } else {
+      res.write(`data: ${JSON.stringify({ error: message })}\n\n`);
+      res.end();
+    }
+  }
+});
+
+app.post('/api/ai/transcribe', async (req, res) => {
+  try {
+    const { audioBase64, mimeType } = req.body as {
+      audioBase64?: string;
+      mimeType?: string;
+    };
+
+    if (!audioBase64 || audioBase64.length < 32) {
+      res.status(400).json({ error: 'Recorded audio is empty.' });
+      return;
+    }
+
+    if (!process.env.GEMINI_API_KEY) {
+      res.status(500).json({
+        error: 'GEMINI_API_KEY is missing. Please configure it in Settings > Secrets.',
+      });
+      return;
+    }
+
+    const cleanMime = (mimeType || 'audio/webm').split(';')[0].trim() || 'audio/webm';
+    const interaction = await audioAi.interactions.create({
+      model: 'gemini-3.5-transcribe',
+      input: [
+        {
+          type: 'audio',
+          data: audioBase64,
+          mime_type: cleanMime,
+        },
+        {
+          type: 'text',
+          text: 'Transcribe the spoken words accurately in the speaker language (English, Urdu, or Roman Urdu). If there is only silence or background noise, return an empty string. Output only the transcript text.',
+        },
+      ],
+      store: false,
+    });
+
+    res.json({
+      transcript: (interaction.output_text || '').trim(),
+    });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Audio transcription failed';
+    console.error('Audio transcribe error:', err);
+    res.status(500).json({ error: message });
+  }
+});
+
+app.post('/api/ai/tts', async (req, res) => {
+  try {
+    const { text, voice } = req.body as {
+      text?: string;
+      voice?: string;
+    };
+
+    const cleanText = text?.trim().slice(0, 1200);
+    if (!cleanText) {
+      res.status(400).json({ error: 'Text is required for speech synthesis.' });
+      return;
+    }
+
+    if (!process.env.GEMINI_API_KEY) {
+      res.status(500).json({
+        error: 'GEMINI_API_KEY is missing. Please configure it in Settings > Secrets.',
+      });
+      return;
+    }
+
+    const interaction = await audioAi.interactions.create({
+      model: 'gemini-3.8-flash-lite-tts',
+      input: cleanText,
+      response_format: { type: 'audio' },
+      generation_config: {
+        speech_config: [
+          {
+            language: 'en-US',
+            voice: voice || 'Kore',
+          },
+        ],
+      },
+      store: false,
+    });
+
+    const audioBase64 = interaction.output_audio?.data;
+    if (!audioBase64) {
+      res.status(502).json({ error: 'TTS model returned no audio data.' });
+      return;
+    }
+
+    res.json({
+      audioBase64,
+      mimeType: 'audio/wav',
+    });
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : 'Speech generation failed';
+    console.error('TTS error:', err);
     res.status(500).json({ error: message });
   }
 });

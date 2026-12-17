@@ -136,6 +136,32 @@ export interface VirtualAlarmItem {
   enabled: boolean;
 }
 
+export type VirtualOsType = 'ios' | 'android';
+
+export interface VirtualDeviceProfile {
+  id: string;
+  os: VirtualOsType;
+  osVersion: string;
+  deviceName: string;
+  resolutionLabel: string;
+  bezelStyle: 'iphone_titanium' | 'galaxy_ultra' | 'pixel_pro';
+}
+
+export interface VirtualLabConfig {
+  deviceId: string;
+  os: VirtualOsType;
+  osVersion: string;
+  deviceName: string;
+  zoomToFit: boolean;
+  zoomScale: number;
+  fullScreen: boolean;
+  speed: 0.5 | 1 | 2;
+  orientation: 'portrait' | 'landscape';
+  isLocked: boolean;
+  networkProfile: '5G / Wi-Fi' | '4G LTE' | 'Slow 3G' | 'Offline';
+  gpsLocation: string;
+}
+
 export interface VirtualDeviceState {
   currentScreen: VirtualScreenId;
   activeChatContactId: string | null;
